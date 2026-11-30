@@ -263,7 +263,7 @@ const aiOrderTokens = o => String((o.mallProduct || '') + ' / ' + (o.option || '
 const aiHasOption = o => aiOptionParts(o.option).length > 0 || /[\/,]/.test(String(o.mallProduct || '').replace(/\/\s*\d+\s*개\s*$/, ''));
 function aiVariantOk(p, o, text, tokens) {
     if (!aiHasOption(o)) return true;
-    if (p.color && !text.includes(aiNorm(p.color))) return false;
+    if (p.color && !colorIn(p.color, (o.mallProduct || '') + ' / ' + (o.option || ''))) return false;   // 같은 색 다른 말(검정=블랙)은 같게 (color-words.js)
     const sizes = tokens.filter(t => AI_SIZE_RE.test(t));
     if (p.size && sizes.length && !tokens.includes(aiSizeKey(p.size))) return false;
     return true;
@@ -286,7 +286,7 @@ function aiMatch(o) {
     if (code) { const p = list.find(x => x.code === code); if (p) return p; }
     const narrow = l => {
         l = l.filter(p => aiVariantOk(p, o, text, tokens));
-        for (const f of ['color', 'size']) { const hit = l.filter(p => p[f] && (f === 'size' ? tokens.includes(aiSizeKey(p[f])) : text.includes(aiNorm(p[f])))); if (hit.length) l = hit; }
+        for (const f of ['color', 'size']) { const hit = l.filter(p => p[f] && (f === 'size' ? tokens.includes(aiSizeKey(p[f])) : colorIn(p[f], o.mallProduct + ' / ' + o.option))); if (hit.length) l = hit; }
         return l;
     };
     for (const s of aiNameSteps(o)) {
@@ -299,10 +299,10 @@ function aiMatch(o) {
 // 쇼핑몰상품명이 같은 상품들 (컬러·사이즈 상관없이): 똑같은 이름 → 이름이 들어 있음
 function aiNameSteps(o) {
     const list = aiOrder.products || [];
-    const name = aiNorm(o.mallProduct);
+    const name = nameKey(o.mallProduct);   // 세트·SET·셋은 같은 말로 (color-words.js)
     return [
-        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) === name)),
-        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) && (name.includes(aiNorm(n.name)) || aiNorm(n.name).includes(name)))),
+        list.filter(p => (p.mall_names || []).some(n => nameKey(n.name) === name)),
+        list.filter(p => (p.mall_names || []).some(n => nameKey(n.name) && (name.includes(nameKey(n.name)) || nameKey(n.name).includes(name)))),
     ];
 }
 // 상품관리에 이 컬러·사이즈는 없지만 같은 상품명의 다른 컬러·사이즈가 있으면 그 도매처·도매상품명을 빌려 씀
@@ -671,7 +671,7 @@ function aiFinalCheck(live, notes, np) {
 //  대상: 상품관리에 없던 줄 중 도매처명·도매상품명을 직접 적은 줄 ([쇼핑몰상품명으로 채우기] 한 줄은 제외)
 //  같은 도매처·도매상품·컬러·사이즈 상품이 이미 있으면 새로 만들지 않고 쇼핑몰상품명만 덧붙임. 재고는 건드리지 않음
 function aiNewProducts(live) {
-    const keyOf = (wc, wp, c, sz) => [wc, wp, c, sz].map(aiNorm).join('|');
+    const keyOf = (wc, wp, c, sz) => [wc, wp, colorKey(c), sz].map(aiNorm).join('|');   // 검정·블랙은 같은 컬러로
     const existing = new Map((aiOrder.products || []).map(p => [keyOf(p.wholesale_company, p.wholesale_product, p.color, p.size), p]));
     const creates = new Map(), adds = new Map();
     live.forEach(o => {
