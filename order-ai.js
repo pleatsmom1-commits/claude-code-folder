@@ -218,8 +218,9 @@ function aiBuildRows(rows, mapping) {
         o.groupSize = count.get(o.group);
         o.combined = /\(합\)/.test(o.mallProduct);   // 셀러가 이미 (합)을 적었으면 그대로
         o.match = aiMatch(o);
-        o.wholesaleCompany = o.match ? o.match.wholesale_company : o.fileWholesaleCompany;
-        o.wholesaleProduct = o.match ? o.match.wholesale_product : o.fileWholesaleProduct;
+        const sib = o.match || o.fileWholesaleProduct ? null : aiSibling(o);
+        o.wholesaleCompany = o.match ? o.match.wholesale_company : o.fileWholesaleCompany || (sib ? sib.wholesale_company : '');
+        o.wholesaleProduct = o.match ? o.match.wholesale_product : o.fileWholesaleProduct || (sib ? sib.wholesale_product : '');
         o.wholesaleUnknown = false;
         o.dup = aiLooksDuplicate(o);
     });
@@ -249,25 +250,67 @@ async function aiLoadOwnStock() {
     aiOrder.ownStock = new Map((data || []).map(r => [r.product_id, r.qty]));
 }
 
+// 컬러·사이즈가 틀린 상품을 같은 상품으로 잡지 않게 (2026-11-30 대표님 지적)
+//  예전: 같은 상품명 상품이 하나뿐이면 컬러·사이즈가 달라도 그 상품으로 잡음 → 블랙/XL 주문이 '블랙 L' 로,
+//        그레이/L 주문도 '블랙 L' 로 잡혀 사입할 상품 목록에 블랙 L 2개로 나옴. 'XL' 안에 'L' 글자가 있어 L 로 잡히기도 함
+//  지금: 주문에 컬러·사이즈가 적혀 있으면 상품관리의 컬러·사이즈와 맞는 것만 같은 상품으로 봄 (사이즈는 글자 통째로 비교)
+const AI_SIZE_RE = /^(\d?x{0,3}[sml]|xs|xxs|\d?xl|free|f|프리|프리사이즈|원사이즈|onesize|\d{2,3}(호|cm|mm)?)$/i;
+const aiSizeKey = v => { const t = aiNorm(v).replace(/사이즈$/, ''); return /^(free|f|프리|원|one)$/.test(t) ? 'free' : t; };
+// 주문 글자를 조각으로: "삼각골지폴라 / 블랙 / XL / 1개" → [삼각골지폴라, 블랙, xl, 1개]
+const aiOrderTokens = o => String((o.mallProduct || '') + ' / ' + (o.option || ''))
+    .split(/[\s\/,:：()\[\]|]+/).map(t => t.replace(/^(컬러|색상|색깔|color|colour|사이즈|size|옵션|선택)[=]?/i, '')).map(aiSizeKey).filter(Boolean);
+// 주문에 컬러·사이즈 같은 옵션 글자가 있는지 (상품명만 있으면 옵션을 알 수 없으니 컬러·사이즈 확인을 건너뜀)
+const aiHasOption = o => aiOptionParts(o.option).length > 0 || /[\/,]/.test(String(o.mallProduct || '').replace(/\/\s*\d+\s*개\s*$/, ''));
+function aiVariantOk(p, o, text, tokens) {
+    if (!aiHasOption(o)) return true;
+    if (p.color && !text.includes(aiNorm(p.color))) return false;
+    const sizes = tokens.filter(t => AI_SIZE_RE.test(t));
+    if (p.size && sizes.length && !tokens.includes(aiSizeKey(p.size))) return false;
+    return true;
+}
+// 주문에 적힌 컬러·사이즈 [컬러, 사이즈]. 옵션 칸이 없으면 상품명 뒤쪽 "/ 블랙 / XL" 에서 찾음
+function aiOrderCS(o) {
+    let parts = aiOptionParts(o.option);
+    if (!parts.length) parts = String(o.mallProduct || '').split(/\s*\/\s*/).slice(1).filter(t => !/^\d+\s*개$/.test(t.trim()));
+    const size = parts.find(t => AI_SIZE_RE.test(aiSizeKey(t)));
+    const color = parts.find(t => t !== size);
+    return [color || '', size || ''];
+}
+
 function aiMatch(o) {
     const list = aiOrder.products || [];
     if (!list.length) return null;
     const text = aiNorm(o.mallProduct + ' ' + o.option);
+    const tokens = aiOrderTokens(o);
     const code = (String(o.mallProduct + ' ' + o.option).toUpperCase().match(/P\d{6}/) || [])[0];
     if (code) { const p = list.find(x => x.code === code); if (p) return p; }
     const narrow = l => {
-        for (const f of ['color', 'size']) { const hit = l.filter(p => p[f] && text.includes(aiNorm(p[f]))); if (hit.length) l = hit; }
+        l = l.filter(p => aiVariantOk(p, o, text, tokens));
+        for (const f of ['color', 'size']) { const hit = l.filter(p => p[f] && (f === 'size' ? tokens.includes(aiSizeKey(p[f])) : text.includes(aiNorm(p[f])))); if (hit.length) l = hit; }
         return l;
     };
-    const name = aiNorm(o.mallProduct);
-    const steps = [
-        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) === name)),
-        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) && (name.includes(aiNorm(n.name)) || aiNorm(n.name).includes(name)))),
-    ];
-    for (const s of steps) {
+    for (const s of aiNameSteps(o)) {
         const l = narrow(s);
         if (l.length === 1) return l[0];
         if (l.length > 1) return null;
+    }
+    return null;
+}
+// 쇼핑몰상품명이 같은 상품들 (컬러·사이즈 상관없이): 똑같은 이름 → 이름이 들어 있음
+function aiNameSteps(o) {
+    const list = aiOrder.products || [];
+    const name = aiNorm(o.mallProduct);
+    return [
+        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) === name)),
+        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) && (name.includes(aiNorm(n.name)) || aiNorm(n.name).includes(name)))),
+    ];
+}
+// 상품관리에 이 컬러·사이즈는 없지만 같은 상품명의 다른 컬러·사이즈가 있으면 그 도매처·도매상품명을 빌려 씀
+function aiSibling(o) {
+    for (const s of aiNameSteps(o)) {
+        if (!s.length) continue;
+        const keys = new Set(s.map(p => aiNorm(p.wholesale_company) + '|' + aiNorm(p.wholesale_product)));
+        return keys.size === 1 && s[0].wholesale_product ? s[0] : null;
     }
     return null;
 }
@@ -408,13 +451,13 @@ function aiBuyList(live) {
     const stockOf = id => buy ? (aiOrder.ownStock.get(id) || 0) : (aiOrder.stock.get(id) || 0);
     let fromStock = 0;
     live.forEach(o => {
-        const parts = aiOptionParts(o.option);
+        const parts = aiOrderCS(o);
         const p = o.match;
-        // 도매상품명을 모르면 쇼핑몰상품명으로 구분 (다른 상품이 한 줄로 합쳐지지 않게)
-        const key = p ? 'p' + p.id : [o.wholesaleCompany, o.wholesaleProduct || o.mallProduct, o.option].map(aiNorm).join('|');
+        // 도매상품명을 모르면 쇼핑몰상품명으로 구분 (다른 상품이 한 줄로 합쳐지지 않게). 컬러·사이즈가 다르면 다른 줄
+        const key = p ? 'p' + p.id : [o.wholesaleCompany, o.wholesaleProduct || o.mallProduct, parts[0], parts[1]].map(aiNorm).join('|');
         const row = map.get(key) || {
             company: (p && p.wholesale_company) || o.wholesaleCompany || '',
-            product: (p && p.wholesale_product) || o.wholesaleProduct || o.mallProduct || '',
+            product: (p && p.wholesale_product) || o.wholesaleProduct || (o.option ? o.mallProduct : String(o.mallProduct || '').split(/\s*\/\s*/)[0]) || '',
             color: p ? (p.color || '') : (parts[0] || ''),
             size: p ? (p.size || '') : (parts[1] || ''),
             ordered: 0, stock: p && useStock ? stockOf(p.id) : null, pid: p ? p.id : null,
@@ -633,7 +676,7 @@ function aiNewProducts(live) {
     const creates = new Map(), adds = new Map();
     live.forEach(o => {
         if (o.match || o.wholesaleUnknown || !o.wholesaleCompany || !o.wholesaleProduct || !o.mallProduct) return;
-        const parts = aiOptionParts(o.option);
+        const parts = aiOrderCS(o);
         const color = parts[0] || '', size = parts[1] || '';
         const name = { platform: aiOrder.platform || '', name: o.mallProduct };
         const k = keyOf(o.wholesaleCompany, o.wholesaleProduct, color, size);
