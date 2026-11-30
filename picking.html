@@ -10,6 +10,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="company-unify.js"></script>
+<script src="color-words.js"></script>
 <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
 </style>
@@ -231,22 +232,23 @@
         const hasOpt = /[\/,]/.test(raw.replace(/\/\s*\d+\s*개\s*$/, ''));
         const tokens = raw.split(/[\s\/,:：()\[\]|]+/).map(sizeKey).filter(Boolean);
         const sizes = tokens.filter(t => SIZE_RE.test(t));
-        const variantOk = p => !hasOpt || ((!p.color || text.includes(norm(p.color))) && (!p.size || !sizes.length || tokens.includes(sizeKey(p.size))));
+        const variantOk = p => !hasOpt || ((!p.color || colorIn(p.color, raw)) && (!p.size || !sizes.length || tokens.includes(sizeKey(p.size))));
+        const nameText = nameKey(raw);
         const narrow = list => {
             list = list.filter(variantOk);
             if (list.length <= 1) return list;
             // 컬러가 주문 상품명에 들어 있는 것만 → 그다음 사이즈 (주문서에 사이즈가 없으면 컬러만으로)
             for (const f of ['color', 'size']) {
-                const hit = list.filter(p => p[f] && (f === 'size' ? tokens.includes(sizeKey(p[f])) : text.includes(norm(p[f]))));
+                const hit = list.filter(p => p[f] && (f === 'size' ? tokens.includes(sizeKey(p[f])) : colorIn(p[f], raw)));
                 if (hit.length) list = hit;
             }
             return list;
         };
         const steps = [
-            mine.filter(p => (p.mall_names || []).some(n => norm(n.name) === text)),
+            mine.filter(p => (p.mall_names || []).some(n => nameKey(n.name) === nameText)),   // 세트·SET·셋은 같은 말로 (color-words.js)
             o.wholesale_product ? mine.filter(p => norm(p.wholesale_product) === norm(o.wholesale_product)
                 && (!o.wholesale_company || norm(p.wholesale_company) === norm(o.wholesale_company))) : [],
-            mine.filter(p => (p.mall_names || []).some(n => norm(n.name) && (text.includes(norm(n.name)) || norm(n.name).includes(text)))),
+            mine.filter(p => (p.mall_names || []).some(n => nameKey(n.name) && (nameText.includes(nameKey(n.name)) || nameKey(n.name).includes(nameText)))),
         ];
         for (const s of steps) {
             const list = narrow(s);
