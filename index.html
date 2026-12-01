@@ -2157,6 +2157,86 @@
                     <div id="aa-company-match" class="text-xs"></div>
                 </div>
 
+                <!-- 접수 종류: 셀러 화면과 같은 3가지 (일반/당일택배 · 풀필먼트 · 보관요청) -->
+                <div class="space-y-2">
+                    <p class="text-xs font-bold text-slate-700">접수 종류 * <span class="font-normal text-slate-500">— 셀러가 접수하는 화면과 같은 항목으로 받아요</span></p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button" data-aa-kind="store" onclick="setAdminAddKind('store')" class="aa-kind px-2 py-2.5 rounded-xl border-2 text-sm font-black text-center transition">🏬 일반/당일택배<span class="block text-[11px] font-bold">매장·사무실로 보내는 택배</span></button>
+                        <button type="button" data-aa-kind="fulfillment" onclick="setAdminAddKind('fulfillment')" class="aa-kind px-2 py-2.5 rounded-xl border-2 text-sm font-black text-center transition">📦 풀필먼트접수<span class="block text-[11px] font-bold">고객에게 바로 보내는 택배</span></button>
+                        <button type="button" data-aa-kind="keep" onclick="setAdminAddKind('keep')" class="aa-kind px-2 py-2.5 rounded-xl border-2 text-sm font-black text-center transition">📥 보관요청<span class="block text-[11px] font-bold">창고로 보관(킵)</span></button>
+                    </div>
+                    <div id="aa-store-type-row" class="hidden flex gap-2">
+                        <button type="button" data-aa-store="store_post" onclick="setAdminAddStoreType('store_post')" class="aa-store-type flex-1 py-2 rounded-lg border-2 text-xs font-black transition">📮 일반(우체국)택배</button>
+                        <button type="button" data-aa-store="store_sameday" onclick="setAdminAddStoreType('store_sameday')" class="aa-store-type flex-1 py-2 rounded-lg border-2 text-xs font-black transition">🚚 당일택배</button>
+                    </div>
+                </div>
+
+                <!-- ① 일반/당일택배 (셀러 [매장/사무실 택배접수]와 같은 항목) -->
+                <fieldset id="aa-sec-store" class="hidden space-y-4 border-t border-slate-100 pt-3">
+                    <div class="flex justify-between items-center gap-2">
+                        <p class="text-xs text-slate-500">매장/사무실로 받을 사입(픽업)건 택배 접수입니다.</p>
+                        <button type="button" onclick="fillAdminAddRecent()" class="shrink-0 px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-600">↺ 이 업체 최근 접수내용 불러오기</button>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">송화인명 (보내는사람) <span class="text-slate-400 font-normal">· 고정</span></label>
+                            <input type="text" value="밤낮딜리버리" readonly class="w-full px-3 py-2 bg-slate-50 border rounded-lg text-sm text-slate-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">보내는사람 연락처 <span class="text-slate-400 font-normal">· 고정</span></label>
+                            <input type="text" value="010-5425-9060" readonly class="w-full px-3 py-2 bg-slate-50 border rounded-lg text-sm text-slate-500">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">수화인명 (받는사람) * <span class="text-[10px] text-indigo-600 font-normal">업체 상호로 기재</span></label>
+                            <input type="text" id="aa-st-recipient" required class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">받는사람 연락처 * <span class="text-[10px] text-indigo-600 font-normal">수취할 연락처</span></label>
+                            <input type="text" id="aa-st-phone" required inputmode="tel" onblur="formatPhoneInput(this)" placeholder="010-0000-0000" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        </div>
+                    </div>
+                    <div class="space-y-2">
+                        <label class="block text-xs font-bold text-slate-700">받을 주소 (매장/사무실) *</label>
+                        <div class="flex gap-2 max-w-md">
+                            <input type="text" id="aa-st-zipcode" placeholder="우편번호" readonly class="w-28 px-3 py-2 bg-slate-50 border rounded-lg text-sm text-slate-600">
+                            <button type="button" onclick="execDaumPostcodeFor('aa-st')" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-lg transition flex items-center gap-1.5">
+                                <i data-lucide="search" class="w-3.5 h-3.5"></i> 주소 검색
+                            </button>
+                        </div>
+                        <input type="text" id="aa-st-address" placeholder="기본주소 ([주소 검색]으로 입력)" class="w-full px-3 py-2 bg-slate-50 border rounded-lg text-sm text-slate-600">
+                        <input type="text" id="aa-st-detail-address" placeholder="상세주소 (층, 호수 등)" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">상품명 <span class="text-slate-400 font-normal">· 비워두면 '의류'로 접수돼요</span></label>
+                        <input type="text" id="aa-st-product" placeholder="의류 (비워두면 자동으로 의류)" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                    </div>
+                    <div class="space-y-1.5">
+                        <p class="text-xs font-bold text-slate-700">어떤 상품을 보낼까요? <span class="text-slate-400 font-normal">· 누르면 아래 전달메세지가 자동으로 채워져요</span></p>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <button type="button" data-aa-preset="except" onclick="toggleAdminStorePreset('except')" class="aa-preset px-3 py-2 rounded-lg border-2 text-xs font-black text-left transition">풀필먼트 건 빼고 나머지<span class="block text-[10px] font-bold">풀필먼트로 나간 상품 외 남는 상품</span></button>
+                            <button type="button" data-aa-preset="all" onclick="toggleAdminStorePreset('all')" class="aa-preset px-3 py-2 rounded-lg border-2 text-xs font-black text-left transition">오늘 픽업건 전부<span class="block text-[10px] font-bold">풀필먼트 이용 안 하는 날</span></button>
+                            <button type="button" data-aa-preset="keep" onclick="toggleAdminStorePreset('keep')" class="aa-preset px-3 py-2 rounded-lg border-2 text-xs font-black text-left transition">＋ 사무실 킵 상품도 같이<span class="block text-[10px] font-bold">보관 중인 상품을 함께 출고</span></button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">배송메세지</label>
+                            <input type="text" id="aa-st-memo" placeholder="예: 매장 앞에 놓아주세요" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">밤낮딜리버리 전달메세지</label>
+                            <input type="text" id="aa-st-bamnat-memo" oninput="paintAdminStorePresets()" placeholder="위 버튼을 누르거나 직접 적어주세요" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        </div>
+                    </div>
+                </fieldset>
+
+                <!-- ② 풀필먼트접수 (셀러 [고객풀필먼트 택배접수] 단건 접수와 같은 항목) -->
+                <fieldset id="aa-sec-fulfillment" class="space-y-4 border-t border-slate-100 pt-3">
+                <div class="flex justify-end">
+                    <button type="button" onclick="fillAdminAddRecent()" class="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-600">↺ 이 업체 최근 접수내용 불러오기</button>
+                </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">송화인명 (보내는사람) *</label>
@@ -2180,18 +2260,28 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">쇼핑몰 상품명 * <span class="text-[10px] text-indigo-600 font-normal">※ 합배송은 (합), 킵건은 (킵) 기재</span></label>
-                    <input type="text" id="aa-product" required class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                    <label class="block text-xs font-bold text-slate-700 mb-1">쇼핑몰 상품명 (상품명 / 컬러 / 사이즈 / 수량"개") *</label>
+                    <input type="text" id="aa-product" required oninput="paintAdminHapKeep()" placeholder="예: 고랭 울 팬츠 / 화이트 / 1개" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                </div>
+                <!-- (합)·(킵) 체크칸: 체크하면 상품명 앞에 (합)/(킵)이 붙어서 접수 (셀러 화면과 같음) -->
+                <div class="bg-indigo-50/60 border border-indigo-100 rounded-lg px-3 py-2 space-y-1">
+                    <div class="flex flex-wrap gap-x-5 gap-y-1">
+                        <label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer"><input type="checkbox" id="aa-hk-hap" onchange="paintAdminHapKeep()" class="w-4 h-4"> (합) 합배송 <span class="font-normal text-slate-500">같은 받는분 상품을 모아 한 번에</span></label>
+                        <label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer"><input type="checkbox" id="aa-hk-keep" onchange="paintAdminHapKeep()" class="w-4 h-4"> (킵) 재고에서 출고 <span class="font-normal text-slate-500">창고 보관 재고로 보내기</span></label>
+                    </div>
+                    <p id="aa-hk-preview" class="text-[11px] text-indigo-700 font-bold"></p>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">도매거래처명</label>
-                        <input type="text" id="aa-wholesale-company" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        <label class="block text-xs font-bold text-slate-700 mb-1">도매거래처명 *</label>
+                        <input type="text" id="aa-wholesale-company" required placeholder="예: 센스" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        <p class="text-[10px] text-slate-400 mt-1">킵건은 <b>"킵건"</b>, 고객 반품건은 <b>"고객반품건"</b> 이라고 기재</p>
                     </div>
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">도매 상품명</label>
-                        <input type="text" id="aa-wholesale-product" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        <label class="block text-xs font-bold text-slate-700 mb-1">도매 상품명 *</label>
+                        <input type="text" id="aa-wholesale-product" required placeholder="예: 울PT" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        <p class="text-[10px] text-slate-400 mt-1">잘 모르면 쇼핑몰 상품명과 똑같이 적어주세요</p>
                     </div>
                 </div>
 
@@ -2210,13 +2300,28 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">배송메세지</label>
-                        <input type="text" id="aa-memo" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        <input type="text" id="aa-memo" placeholder="예: 집 앞 배송부탁드려요" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">밤낮딜리버리 전달메세지</label>
-                        <input type="text" id="aa-bamnat-memo" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
+                        <input type="text" id="aa-bamnat-memo" placeholder="예: 택, 사은품 같이 보내주세요 / 반품자:OOO건 출고" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
                     </div>
                 </div>
+                </fieldset>
+
+                <!-- ③ 보관요청 (셀러 [픽업건 중 밤낮딜리버리 창고로 보관요청] '1. 보관건 있습니다'와 같은 항목) -->
+                <fieldset id="aa-sec-keep" class="hidden space-y-3 border-t border-slate-100 pt-3">
+                    <div class="bg-amber-50 border-2 border-amber-300 rounded-xl px-4 py-3 space-y-2">
+                        <p class="text-sm font-black text-amber-900">📥 픽업건 중 밤낮딜리버리 창고로 보관요청</p>
+                        <label class="block text-xs font-bold text-slate-700">보관요청 메모 *</label>
+                        <input type="text" id="aa-keep-memo" required autocomplete="off" placeholder="예시) 풀필외 남은재고 킵해주세요, 오늘 사입건 모두 킵해주세요 또는 일부만 킵해주세요" class="w-full px-3 py-2 border border-amber-300 rounded-lg text-sm bg-white focus:outline-amber-500">
+                        <div class="flex flex-wrap gap-1.5">
+                            <button type="button" onclick="document.getElementById('aa-keep-memo').value=this.textContent" class="px-2 py-1 rounded-md bg-white border border-amber-200 hover:bg-amber-100 text-[11px] font-bold text-amber-900">풀필외 남은재고 킵해주세요</button>
+                            <button type="button" onclick="document.getElementById('aa-keep-memo').value=this.textContent" class="px-2 py-1 rounded-md bg-white border border-amber-200 hover:bg-amber-100 text-[11px] font-bold text-amber-900">오늘 사입건 모두 킵해주세요</button>
+                        </div>
+                        <p class="text-[11px] text-amber-800">업체 이름·연락처는 위에서 고른 거래처 정보로 저장돼요. 목록에 '보관요청'으로 올라갑니다.</p>
+                    </div>
+                </fieldset>
 
                 <div class="pt-3 flex gap-2">
                     <button type="button" onclick="closeAdminAddOrder()" class="flex-1 py-2.5 bg-slate-100 text-slate-600 font-bold rounded-lg text-xs hover:bg-slate-200">취소</button>
@@ -4590,12 +4695,111 @@
             const sn = document.getElementById('aa-sender-name'), cs = document.getElementById('aa-cs-phone');
             if (!sn.dataset.touched || (prev && prev.company) !== (m && m.company)) { sn.value = company ? `밤낮딜리버리(${company})` : ''; delete sn.dataset.touched; }
             if (m && m.phone && (!cs.value || (prev && prev.phone === cs.value))) cs.value = formatPhone(m.phone);
+            // 일반/당일택배: 받는사람은 업체 상호·가입 연락처로 미리 채움 (비어 있거나 앞서 자동으로 채운 값일 때만)
+            const sr = document.getElementById('aa-st-recipient'), sp = document.getElementById('aa-st-phone');
+            if (!sr.value || (prev && sr.value === prev.company)) sr.value = m ? m.company : '';
+            if (!sp.value || (prev && prev.phone && sp.value === formatPhone(prev.phone))) sp.value = m && m.phone ? formatPhone(m.phone) : '';
             if (!typed) { box.innerHTML = ''; return; }
             if (m) {
                 const waiting = new Set(ordersMaster.filter(o => normCompanyName(o.seller_company) === normCompanyName(m.company) && o.status === '접수대기').map(o => o.order_no ?? o.id)).size;
                 box.innerHTML = `<span class="inline-flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">✅ 우리 거래처 <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white">${escapeHtml(m.company)}</span> 와 같은 업체예요 → 이 업체 접수 목록에 합쳐집니다 (지금 접수대기 ${waiting}건 → ${waiting + 1}건)</span>`;
             } else {
-                box.innerHTML = '<span class="inline-flex px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold">⚠ 같은 이름의 거래처가 없어요 → 입력한 이름으로 새 업체 칸이 생깁니다. 거래처라면 목록에서 골라주세요.</span>';
+                box.innerHTML = '<span class="inline-flex flex-wrap px-2 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 font-bold">🆕 회원가입하지 않은 업체예요 → 입력한 상호 그대로 접수됩니다 (관리자 접수 목록에 이 상호 칸이 새로 생겨요). 가입한 거래처인데 이름을 잘못 쓴 거라면 목록에서 골라주세요.</span>';
+            }
+        }
+        // 접수 종류: store(일반/당일택배) · fulfillment(풀필먼트접수) · keep(보관요청) — 셀러 화면과 같은 항목으로 받습니다.
+        let adminAddKind = 'fulfillment';
+        let adminAddStoreType = 'store_post';
+        const AA_KIND_SUBMIT = { store_post: '일반(우체국)택배 추가 접수하기', store_sameday: '당일택배 추가 접수하기', fulfillment: '풀필먼트 주문 추가 접수하기', keep: '보관요청 추가 접수하기' };
+        function setAdminAddKind(kind) {
+            adminAddKind = kind;
+            ['store', 'fulfillment', 'keep'].forEach(k => {
+                const sec = document.getElementById('aa-sec-' + k);
+                sec.classList.toggle('hidden', k !== kind);
+                sec.disabled = k !== kind;   // 숨긴 칸은 필수 검사에서 빠지도록
+            });
+            document.querySelectorAll('[data-aa-kind]').forEach(btn => {
+                const on = btn.dataset.aaKind === kind;
+                btn.className = 'aa-kind px-2 py-2.5 rounded-xl border-2 text-sm font-black text-center transition '
+                    + (on ? 'border-orange-500 bg-orange-500 text-white' : 'border-slate-200 bg-white text-slate-800 hover:border-orange-300');
+                btn.querySelector('span').className = 'block text-[11px] font-bold ' + (on ? 'text-orange-100' : 'text-slate-400');
+            });
+            document.getElementById('aa-store-type-row').classList.toggle('hidden', kind !== 'store');
+            setAdminAddStoreType(adminAddStoreType);
+        }
+        function setAdminAddStoreType(t) {
+            adminAddStoreType = t;
+            document.querySelectorAll('[data-aa-store]').forEach(btn => {
+                const on = btn.dataset.aaStore === t;
+                btn.className = 'aa-store-type flex-1 py-2 rounded-lg border-2 text-xs font-black transition '
+                    + (on ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300');
+            });
+            document.getElementById('aa-submit').textContent = AA_KIND_SUBMIT[adminAddKind === 'store' ? t : adminAddKind];
+        }
+        // 일반/당일택배: '어떤 상품을 보낼까요?' 버튼 (셀러 화면 toggleStorePreset 과 같은 문장)
+        function adminStoreMemoParts() {
+            return document.getElementById('aa-st-bamnat-memo').value.split(STORE_PRESET_SEP).map(t => t.trim()).filter(Boolean);
+        }
+        function toggleAdminStorePreset(key) {
+            const parts = adminStoreMemoParts();
+            const has = parts.includes(STORE_PRESETS[key]);
+            const presetTexts = Object.values(STORE_PRESETS);
+            const rest = parts.filter(t => !presetTexts.includes(t));
+            let main = ['except', 'all'].find(k => parts.includes(STORE_PRESETS[k])) || null;
+            let keep = parts.includes(STORE_PRESETS.keep);
+            if (key === 'keep') keep = !has; else main = has ? null : key;
+            const next = [];
+            if (main) next.push(STORE_PRESETS[main]);
+            if (keep) next.push(STORE_PRESETS.keep);
+            document.getElementById('aa-st-bamnat-memo').value = next.concat(rest).join(STORE_PRESET_SEP);
+            paintAdminStorePresets();
+        }
+        function paintAdminStorePresets() {
+            const parts = adminStoreMemoParts();
+            document.querySelectorAll('[data-aa-preset]').forEach(btn => {
+                const on = parts.includes(STORE_PRESETS[btn.dataset.aaPreset]);
+                btn.className = 'aa-preset px-3 py-2 rounded-lg border-2 text-xs font-black text-left transition '
+                    + (on ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-300');
+                btn.querySelector('span').className = 'block text-[10px] font-bold ' + (on ? 'text-indigo-100' : 'text-slate-400');
+            });
+        }
+        // 풀필먼트: (합)·(킵) 체크하면 상품명 앞에 붙여서 접수
+        function adminAddProduct() {
+            let p = document.getElementById('aa-product').value.trim();
+            if (document.getElementById('aa-hk-keep').checked && !/\(킵\)/.test(p)) p = '(킵)' + p;
+            if (document.getElementById('aa-hk-hap').checked && !/\(합\)/.test(p)) p = '(합)' + p;
+            return p;
+        }
+        function paintAdminHapKeep() {
+            const on = document.getElementById('aa-hk-hap').checked || document.getElementById('aa-hk-keep').checked;
+            const p = adminAddProduct();
+            document.getElementById('aa-hk-preview').textContent = on && document.getElementById('aa-product').value.trim() ? `접수될 상품명: ${p}` : '';
+        }
+        // [이 업체 최근 접수내용 불러오기]: 고른 거래처가 같은 종류로 마지막에 접수한 내용을 채움
+        function fillAdminAddRecent() {
+            const typed = document.getElementById('aa-company').value.trim();
+            if (!typed) { alert('먼저 출고인(송화인) 업체를 입력하거나 골라주세요.'); return; }
+            const type = adminAddKind === 'store' ? adminAddStoreType : 'fulfillment';
+            const recent = ordersMaster
+                .filter(o => normCompanyName(o.seller_company) === normCompanyName(typed) && orderTypeOf(o) === type)
+                .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0];
+            if (!recent) { alert(`${typed} 의 최근 ${ORDER_TYPE_LABEL[type] || ''} 접수 내역이 없습니다.`); return; }
+            const set = (id, v) => { document.getElementById(id).value = v || ''; };
+            if (type === 'fulfillment') {
+                set('aa-sender-name', recent.sender_name); document.getElementById('aa-sender-name').dataset.touched = '1';
+                set('aa-cs-phone', recent.cs_phone); set('aa-recipient', recent.recipient); set('aa-phone', recent.phone);
+                set('aa-zipcode', recent.zipcode); set('aa-address', recent.address); set('aa-detail-address', recent.detail_address);
+                set('aa-product', String(recent.product || '').replace(/\((합|킵)\)/g, '').trim());
+                document.getElementById('aa-hk-hap').checked = /\(합\)/.test(recent.product || '');
+                document.getElementById('aa-hk-keep').checked = /\(킵\)/.test(recent.product || '');
+                set('aa-wholesale-company', recent.wholesale_company); set('aa-wholesale-product', recent.wholesale_product);
+                set('aa-memo', recent.memo); set('aa-bamnat-memo', recent.bamnat_memo);
+                paintAdminHapKeep();
+            } else {
+                set('aa-st-recipient', recent.recipient); set('aa-st-phone', recent.phone);
+                set('aa-st-zipcode', recent.zipcode); set('aa-st-address', recent.address); set('aa-st-detail-address', recent.detail_address);
+                set('aa-st-product', recent.product); set('aa-st-memo', recent.memo); set('aa-st-bamnat-memo', recent.bamnat_memo);
+                paintAdminStorePresets();
             }
         }
         function openAdminAddOrder() {
@@ -4610,6 +4814,10 @@
             // 지금 보고 있는 거래처가 있으면 미리 채움
             const sel = document.getElementById('admin-seller-filter').value;
             document.getElementById('aa-company').value = sel && sel !== 'ALL' ? sel : '';
+            setAdminAddKind('fulfillment');
+            setAdminAddStoreType('store_post');
+            paintAdminStorePresets();
+            paintAdminHapKeep();
             onAdminAddCompanyInput();
             document.getElementById('aa-sender-name').oninput = e => { e.target.dataset.touched = '1'; };
             const modal = document.getElementById('admin-add-modal');
@@ -4628,29 +4836,66 @@
             const v = id => document.getElementById(id).value.trim();
             const m = adminAddMatch;
             const company = m ? m.company : v('aa-company');
+            const kind = adminAddKind;
+            const type = kind === 'store' ? adminAddStoreType : kind;
             if (!company) { alert('출고인(송화인) 업체를 입력해주세요.'); return; }
             if (/[()]/.test(company)) { alert('업체 이름에는 괄호를 넣을 수 없습니다.'); return; }
-            const senderName = v('aa-sender-name');
-            if (!/^밤낮딜리버리\([^\(\)]+\)$/.test(senderName)) { alert("송화인명은 '밤낮딜리버리(업체상호)' 형식이어야 합니다."); return; }
-            if (!isValidPhone(v('aa-phone'))) { alert('받는사람 연락처를 확인해주세요.\n예) 010-1234-5678 또는 01012345678'); return; }
-            if (!v('aa-address')) { alert('배송지 주소를 [주소 검색] 버튼으로 입력해주세요.'); return; }
-            if (!m && !confirm(`'${company}' 은(는) 우리 거래처 목록에 없는 이름이에요.\n새 업체로 따로 접수할까요?\n\n(거래처라면 [취소]를 누르고 목록에서 골라주세요)`)) return;
-            const newOrder = {
+            let newOrder;
+            if (kind === 'fulfillment') {
+                const senderName = v('aa-sender-name');
+                if (!/^밤낮딜리버리\([^\(\)]+\)$/.test(senderName)) { alert("송화인명은 '밤낮딜리버리(업체상호)' 형식이어야 합니다."); return; }
+                if (!isValidPhone(v('aa-phone'))) { alert('받는사람 연락처를 확인해주세요.\n예) 010-1234-5678 또는 01012345678'); return; }
+                if (!v('aa-address')) { alert('배송지 주소를 [주소 검색] 버튼으로 입력해주세요.'); return; }
+                newOrder = {
+                    sender_name: senderName,
+                    cs_phone: formatPhone(v('aa-cs-phone')),
+                    recipient: v('aa-recipient'),
+                    phone: formatPhone(v('aa-phone')),
+                    zipcode: v('aa-zipcode'),
+                    address: v('aa-address'),
+                    detail_address: v('aa-detail-address'),
+                    product: adminAddProduct(),
+                    wholesale_company: v('aa-wholesale-company'),
+                    wholesale_product: v('aa-wholesale-product'),
+                    memo: v('aa-memo'),
+                    bamnat_memo: v('aa-bamnat-memo')
+                };
+            } else if (kind === 'store') {
+                if (!isValidPhone(v('aa-st-phone'))) { alert('받는사람 연락처를 확인해주세요.\n예) 010-1234-5678 또는 01012345678'); return; }
+                if (!v('aa-st-address')) { alert('받을 주소를 [주소 검색] 버튼으로 입력해주세요.'); return; }
+                newOrder = {
+                    sender_name: STORE_SENDER_NAME,
+                    cs_phone: STORE_SENDER_PHONE,
+                    recipient: v('aa-st-recipient'),
+                    phone: formatPhone(v('aa-st-phone')),
+                    zipcode: v('aa-st-zipcode'),
+                    address: v('aa-st-address'),
+                    detail_address: v('aa-st-detail-address'),
+                    product: v('aa-st-product') || '의류', // 비워두면 기본값 '의류' (셀러 화면과 같음)
+                    memo: v('aa-st-memo'),
+                    bamnat_memo: v('aa-st-bamnat-memo')
+                };
+            } else {
+                const memo = v('aa-keep-memo');
+                if (!memo) { alert('보관요청 메모를 적어주세요.\n예시) 풀필외 남은재고 킵해주세요'); return; }
+                const phone = formatPhone(m && m.phone || '');
+                newOrder = {
+                    sender_name: `밤낮딜리버리(${company})`,
+                    cs_phone: phone,
+                    recipient: company,
+                    phone: phone || '-',
+                    address: '밤낮딜리버리 창고로 보관요청',
+                    product: memo,
+                    keep_request: '있음',
+                    keep_memo: memo
+                };
+            }
+            if (!m && !confirm(`'${company}' 은(는) 회원가입하지 않은 업체예요.\n이 상호로 접수할까요?\n\n(가입한 거래처인데 이름을 잘못 쓴 거라면 [취소]를 누르고 목록에서 골라주세요)`)) return;
+            newOrder = {
                 id: generateOrderId(ADMIN_ADD_PREFIX),
-                order_type: 'fulfillment',
+                order_type: type,
                 seller_company: company,
-                sender_name: senderName,
-                cs_phone: formatPhone(v('aa-cs-phone')),
-                recipient: v('aa-recipient'),
-                phone: formatPhone(v('aa-phone')),
-                zipcode: v('aa-zipcode'),
-                address: v('aa-address'),
-                detail_address: v('aa-detail-address'),
-                product: v('aa-product'),
-                wholesale_company: v('aa-wholesale-company'),
-                wholesale_product: v('aa-wholesale-product'),
-                memo: v('aa-memo'),
-                bamnat_memo: v('aa-bamnat-memo'),
+                ...newOrder,
                 qty: 1,
                 status: '접수대기'
             };
@@ -4670,7 +4915,7 @@
                 closeAdminAddOrder();
                 populateAdminFilter();
                 renderAdminTable();
-                alert(`${company} 주문으로 추가 접수되었습니다. (NO. ${saved.order_no ?? '-'})\n업체별 접수 현황의 [${company}] 접수대기 숫자에 함께 셉니다.`);
+                alert(`${company} ${ORDER_TYPE_LABEL[type] || ''} 건으로 추가 접수되었습니다. (NO. ${saved.order_no ?? '-'})\n업체별 접수 현황의 [${company}] 접수대기 숫자에 함께 셉니다.`);
             } finally {
                 btn.disabled = false;
             }
