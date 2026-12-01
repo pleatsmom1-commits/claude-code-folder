@@ -73,12 +73,12 @@ ok(r.status === 200, 'log failure does not break answer');
   globalThis.fetch = async (url, init) => {
     if (String(url).includes('/ai_faq')) return new Response('[]');
     if (/bamnatdelivery\.com|dothome/.test(String(url))) return new Response('<p>x</p>');
-    if (String(url).includes('/rpc/log_ai_chat')) { const b = JSON.parse(init.body); calls.push(b); return new Response('{}', { status: 'p_unknown_question' in b ? 404 : 200 }); }
+    if (String(url).includes('/rpc/ai_chat_allowed')) return new Response('"ok"'); if (String(url).includes('/rpc/log_ai_chat')) { const b = JSON.parse(init.body); calls.push(b); return new Response('{}', { status: 'p_unknown_question' in b ? 404 : 200 }); }
     return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '픽업비는 1,800원이에요. 제주도는 관리자가 확인해 드려야 해요. [담당자확인] [모르는질문: 제주도도 당일택배가 되나요?]' }] }));
   };
   const d2 = await (await handleAsk(req({ messages: [{ role: 'user', content: '픽업비랑 제주도 당일 돼요?' }] }, undefined, '11.0.0.1'), env)).json();
   ok(d2.needsHuman && !d2.answer.includes('모르는질문') && !d2.answer.includes('['), 'unknown marker stripped from answer');
-  ok(calls[0].p_unknown_question === '제주도도 당일택배가 되나요?' && calls.length === 2 && !('p_unknown_question' in calls[1]), 'unknown part logged, falls back to old function');
+  ok(calls[0].p_unknown_question === '제주도도 당일택배가 되나요?' && 'p_visitor' in calls[0] && calls.length === 3 && !('p_visitor' in calls[1]) && calls[1].p_unknown_question && !('p_unknown_question' in calls[2]), 'unknown part logged, falls back to older functions'); }
 { const { handleUnknownExtract } = await import(W + '/worker/ask.js');
   const patches = [];
   globalThis.fetch = async (url, init = {}) => {
@@ -94,3 +94,57 @@ ok(r.status === 200, 'log failure does not break answer');
   const d3 = await (await handleUnknownExtract(mk(true), env)).json();
   ok(d3.done === 2 && d3.aiAnswered === 1 && d3.left === 0, 'extract result', JSON.stringify(d3));
   ok(patches.find(p => p[0].includes('id=eq.4'))[1].unknown_question === '제주도도 당일택배가 되나요?' && patches.find(p => p[0].includes('id=eq.5'))[1].resolved_how === 'ai_ok', 'extract patches rows'); }
+
+// 쉬운 기본 질문은 모름으로 넘기지 않기 (2026-11-25): 우편번호가 안내자료에 있고, 애매한 질문은 흔한 뜻으로 먼저 답하는 규칙
+{ const { handleAsk: h2 } = await import(W + '/worker/ask.js'); let sys = '';
+  globalThis.fetch = async (url, init) => { if (String(url).includes('/ai_faq')) return new Response('[]'); if (String(url).includes('/rpc/')) return new Response('{}'); if (/bamnatdelivery\.com|dothome/.test(String(url))) return new Response('<p>x</p>'); sys = JSON.parse(init.body).system[0].text; return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '사무실 우편번호는 04572예요.' }] })); };
+  const d4 = await (await h2(req({ messages: [{ role: 'user', content: '우편번호가 어떻게되나요?' }] }, undefined, '12.0.0.1'), env)).json();
+  ok(sys.includes('우편번호: 04572') && sys.includes('세 자료') && sys.includes('지어내지 않습니다') && sys.includes('흔히 묻는 뜻'), 'postal code + find-before-handoff rules in prompt');
+  ok(d4.needsHuman === false, 'basic question answered without handoff'); }
+
+// 인터넷 검색 (2026-11-25): 공개 정보만 검색, pause_turn 이어 받기, 검색 전 글 빼기, 검색 비용 포함, 끄기 변수
+{ const { handleAsk: h3, usageCost } = await import(W + '/worker/ask.js'); const bodies = []; const logs3 = []; let n = 0;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/ai_faq')) return new Response('[]');
+    if (u.includes('/rpc/ai_chat_allowed')) return new Response('"ok"');
+    if (u.includes('/rpc/log_ai_chat')) { logs3.push(JSON.parse(init.body)); return new Response('{}'); }
+    if (/bamnatdelivery\.com|dothome/.test(u)) return new Response('<p>x</p>');
+    bodies.push(JSON.parse(init.body)); n++;
+    if (n === 1) return new Response(JSON.stringify({ stop_reason: 'pause_turn', usage: { input_tokens: 100, output_tokens: 10, server_tool_use: { web_search_requests: 1 } },
+      content: [{ type: 'text', text: '찾아볼게요.' }, { type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: '디오트 영업시간' } }] }));
+    return new Response(JSON.stringify({ stop_reason: 'end_turn', usage: { input_tokens: 200, output_tokens: 20, server_tool_use: { web_search_requests: 1 } },
+      content: [{ type: 'web_search_tool_result', tool_use_id: 's1', content: [] }, { type: 'text', text: '디오트는 저녁 8시에 열어요. (디오트 누리집 기준, 바뀔 수 있어요)' }] }));
+  };
+  const d5 = await (await h3(req({ messages: [{ role: 'user', content: '디오트 몇 시에 열어요?' }] }, undefined, '13.0.0.1'), env)).json();
+  const t = bodies[0].tools?.[0];
+  ok(t && t.type === 'web_search_20260209' && t.max_uses === 2 && t.user_location.country === 'KR', 'web search tool sent (KR, max 2)');
+  ok(bodies[0].system[0].text.includes('인터넷 검색') && bodies[0].system[0].text.includes('절대 인터넷 검색 결과로 답하지 않습니다'), 'web search rules in prompt');
+  ok(n === 2 && bodies[1].messages.at(-1).role === 'assistant' && bodies[1].messages.at(-1).content[1].type === 'server_tool_use', 'pause_turn resumed with assistant content');
+  ok(d5.answer.startsWith('디오트는') && !d5.answer.includes('찾아볼게요') && d5.needsHuman === false, 'pre-search text dropped');
+  ok(logs3.at(-1).p_input_tokens === 300 && Math.abs(logs3.at(-1).p_cost_usd - (300 * 4 + 30 * 20) / 1e6 - 0.02) < 1e-4, 'usage summed + search cost logged', JSON.stringify(logs3.at(-1)));
+  ok(usageCost({ usage: { server_tool_use: { web_search_requests: 3 } } }, 'claude-opus-5-5').cost === 0.03, 'search cost $0.01 each');
+  n = 1; bodies.length = 0;
+  await h3(req({ messages: [{ role: 'user', content: 'q' }] }, undefined, '13.0.0.2'), { ...env, AI_WEB_SEARCH: 'off' });
+  ok(!('tools' in bodies[0]), 'AI_WEB_SEARCH=off -> no tools'); }
+{ const { handleAsk: h4 } = await import(W + '/worker/ask.js'); const bodies = [];
+  globalThis.fetch = async (url, init) => { const u = String(url); if (u.includes('/ai_faq')) return new Response('[]'); if (u.includes('/rpc/')) return new Response('{}'); if (/bamnatdelivery\.com|dothome/.test(u)) return new Response('<p>x</p>');
+    const b = JSON.parse(init.body); bodies.push(b); if (b.tools) return new Response(JSON.stringify({ type: 'error', error: { message: 'web search is not enabled' } }), { status: 400 });
+    return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '픽업비는 1,800원이에요.' }] })); };
+  const r6 = await h4(req({ messages: [{ role: 'user', content: '픽업비?' }] }, undefined, '14.0.0.1'), env); const d6 = await r6.json();
+  ok(r6.status === 200 && bodies.length === 2 && !bodies[1].tools && d6.answer.includes('1,800'), 'web search refused -> retried without search'); }
+
+// 하루 한도 (2026-11-25): 20번·1만 원 넘으면 AI 를 부르지 않고 카톡 안내, 확인 실패면 막지 않음
+{ const { handleAsk: h5 } = await import(W + '/worker/ask.js'); let quota = '"mine"', claude = 0, sent = null; const logged = [];
+  globalThis.fetch = async (url, init) => { const u = String(url);
+    if (u.includes('/rpc/ai_chat_allowed')) { sent = JSON.parse(init.body); return quota === null ? new Response('{}', { status: 404 }) : new Response(quota); }
+    if (u.includes('/rpc/log_ai_chat')) { logged.push(JSON.parse(init.body)); return new Response('{}'); }
+    if (u.includes('/ai_faq')) return new Response('[]'); if (/bamnatdelivery\.com|dothome/.test(u)) return new Response('<p>x</p>');
+    claude++; return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '네 가능해요.' }] })); };
+  let d = await (await h5(req({ messages: [{ role: 'user', content: 'q' }] }, undefined, '15.0.0.1'), env)).json();
+  ok(claude === 0 && d.needsHuman && d.limited === 'mine' && d.answer.includes('20번') && sent.p_max_mine === 20 && sent.p_max_usd === 7.14 && /^[0-9a-f]{32}$/.test(sent.p_visitor) && !sent.p_visitor.includes('15.0'), 'over 20/day -> no AI call, kakao guide, hashed visitor');
+  quota = '"total"'; d = await (await h5(req({ messages: [{ role: 'user', content: 'q' }] }, undefined, '15.0.0.2'), env)).json();
+  ok(claude === 0 && d.limited === 'total' && d.answer.includes('관리자와 상담하기'), 'over 10,000 won/day -> AI paused');
+  quota = null; d = await (await h5(req({ messages: [{ role: 'user', content: 'q' }] }, undefined, '15.0.0.3'), env)).json();
+  ok(claude === 1 && !d.limited && d.answer.includes('가능'), 'quota check missing (SQL not run) -> still answers');
+  ok(logged.at(-1).p_visitor === sent.p_visitor, 'visitor saved in log'); }

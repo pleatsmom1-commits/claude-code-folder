@@ -45,6 +45,7 @@ async function aiFileChosen(e, mode = 'order') {
     e.target.value = '';
     if (!file) return;
     if (!canAddOrders()) { alert(mode === 'buy' ? '관리자 승인 전이거나 이용이 정지된 계정은 사용할 수 없습니다.' : '관리자 승인 전이거나 이용이 정지된 계정은 주문을 등록할 수 없습니다.'); return; }
+    if (mode !== 'buy' && blockIfShipClosed()) return;
     if (!/\.(xlsx|xls|csv)$/i.test(file.name)) { alert('엑셀 파일(.xlsx, .xls, .csv)만 올릴 수 있습니다.'); return; }
     aiStatus('📄 주문서를 읽는 중…');
     let rows;
@@ -161,6 +162,15 @@ function aiMask(v) {
     return s.slice(0, 15);
 }
 
+// 마스터상품코드 "독도(SSXR802)96898558" → 도매처 '독도', 도매상품명 'SSXR802' (끝 숫자는 무시)
+//  온더포엑스 주문서에 있는 칸 (2026-11-23 대표님 요청). 이 모양이 아니면 null
+function parseMasterCode(v) {
+    const m = aiCell(v).match(/^([^()]+?)\s*\(\s*([^()]+?)\s*\)\s*[\d\-]*$/);
+    return m ? { company: m[1].trim(), product: m[2].trim() } : null;
+}
+// 제목줄에서 마스터상품코드 칸 위치 (없으면 -1)
+const masterCodeCol = head => (head || []).findIndex(h => /마스터\s*상품\s*코드/.test(aiCell(h)));
+
 function aiBuildRows(rows, mapping) {
     const c = mapping.columns, at = (r, k) => (c[k] >= 0 ? aiCell(r[c[k]]) : '');
     // 주문서에 도매처 칸이 있으면 그대로 읽음 (우리 요청서의 '도매거래처명'·'도매상품명' 등, 2026-11-17)
@@ -169,6 +179,7 @@ function aiBuildRows(rows, mapping) {
     const findCol = re => head.findIndex(h => re.test(h));
     const wpCol = findCol(/^도매(상품|제품)(명|이름)?$/);
     const wcCol = findCol(/^도매(거래처|처|업체|매장|상가)(명|이름)?$/);
+    const mcCol = masterCodeCol(rows[mapping.header_row]);
     const cell = (r, i) => (i >= 0 ? aiCell(r[i]) : '');
     const out = [];
     for (let i = mapping.header_row + 1; i < rows.length; i++) {
@@ -193,8 +204,8 @@ function aiBuildRows(rows, mapping) {
             option: at(r, 'option'),
             qty: parseInt(String(at(r, 'qty')).replace(/[^\d]/g, ''), 10) || 1,
             memo: at(r, 'memo'),
-            fileWholesaleCompany: cell(r, wcCol),
-            fileWholesaleProduct: cell(r, wpCol),
+            fileWholesaleCompany: cell(r, wcCol) || (parseMasterCode(cell(r, mcCol)) || {}).company || '',
+            fileWholesaleProduct: cell(r, wpCol) || (parseMasterCode(cell(r, mcCol)) || {}).product || '',
             removed: false,
         });
     }
@@ -207,8 +218,9 @@ function aiBuildRows(rows, mapping) {
         o.groupSize = count.get(o.group);
         o.combined = /\(합\)/.test(o.mallProduct);   // 셀러가 이미 (합)을 적었으면 그대로
         o.match = aiMatch(o);
-        o.wholesaleCompany = o.match ? o.match.wholesale_company : o.fileWholesaleCompany;
-        o.wholesaleProduct = o.match ? o.match.wholesale_product : o.fileWholesaleProduct;
+        const sib = o.match || o.fileWholesaleProduct ? null : aiSibling(o);
+        o.wholesaleCompany = o.match ? o.match.wholesale_company : o.fileWholesaleCompany || (sib ? sib.wholesale_company : '');
+        o.wholesaleProduct = o.match ? baseName(o.match.wholesale_product) : o.fileWholesaleProduct || (sib ? sib.wholesale_product : '');
         o.wholesaleUnknown = false;
         o.dup = aiLooksDuplicate(o);
     });
@@ -238,25 +250,77 @@ async function aiLoadOwnStock() {
     aiOrder.ownStock = new Map((data || []).map(r => [r.product_id, r.qty]));
 }
 
+// 컬러·사이즈가 틀린 상품을 같은 상품으로 잡지 않게 (2026-11-30 대표님 지적)
+//  예전: 같은 상품명 상품이 하나뿐이면 컬러·사이즈가 달라도 그 상품으로 잡음 → 블랙/XL 주문이 '블랙 L' 로,
+//        그레이/L 주문도 '블랙 L' 로 잡혀 사입할 상품 목록에 블랙 L 2개로 나옴. 'XL' 안에 'L' 글자가 있어 L 로 잡히기도 함
+//  지금: 주문에 컬러·사이즈가 적혀 있으면 상품관리의 컬러·사이즈와 맞는 것만 같은 상품으로 봄 (사이즈는 글자 통째로 비교)
+const AI_SIZE_RE = SIZE_WORD_RE;   // color-words.js
+const aiSizeKey = v => { const t = aiNorm(v).replace(/사이즈$/, ''); return /^(free|f|프리|원|one)$/.test(t) ? 'free' : t; };
+// 주문 글자를 조각으로: "삼각골지폴라 / 블랙 / XL / 1개" → [삼각골지폴라, 블랙, xl, 1개]
+const aiOrderTokens = o => String((o.mallProduct || '') + ' / ' + (o.option || ''))
+    .split(/[\s\/,:：()\[\]|]+/).map(t => t.replace(/^(컬러|색상|색깔|color|colour|사이즈|size|옵션|선택)[=]?/i, '')).map(aiSizeKey).filter(Boolean);
+// 주문에 컬러·사이즈 같은 옵션 글자가 있는지 (상품명만 있으면 옵션을 알 수 없으니 컬러·사이즈 확인을 건너뜀)
+const aiHasOption = o => aiOptionParts(o.option).length > 0 || /[\/,]/.test(String(o.mallProduct || '').replace(/\/\s*\d+\s*개\s*$/, ''));
+function aiVariantOk(p, o, text, tokens) {
+    if (!aiHasOption(o)) return true;
+    p = productCS(p);   // 컬러·사이즈 칸이 비면 도매상품명 "상품 / 블랙 / M" 에서 읽음 (color-words.js)
+    if (p.color && !colorIn(p.color, (o.mallProduct || '') + ' / ' + (o.option || ''))) return false;   // 같은 색 다른 말(검정=블랙)은 같게 (color-words.js)
+    const sizes = tokens.filter(t => AI_SIZE_RE.test(t));
+    if (p.size && sizes.length && !tokens.includes(aiSizeKey(p.size))) return false;
+    return true;
+}
+// 주문에 적힌 컬러·사이즈 [컬러, 사이즈]. 옵션 칸이 없으면 상품명 뒤쪽 "/ 블랙 / XL" 에서 찾음
+function aiOrderCS(o) {
+    let parts = aiOptionParts(o.option);
+    if (!parts.length) parts = String(o.mallProduct || '').split(/\s*\/\s*/).slice(1).filter(t => !/^\d+\s*개$/.test(t.trim()));
+    const size = parts.find(t => AI_SIZE_RE.test(aiSizeKey(t)));
+    const color = parts.find(t => t !== size);
+    return [color || '', size || ''];
+}
+
 function aiMatch(o) {
     const list = aiOrder.products || [];
     if (!list.length) return null;
     const text = aiNorm(o.mallProduct + ' ' + o.option);
+    const tokens = aiOrderTokens(o);
     const code = (String(o.mallProduct + ' ' + o.option).toUpperCase().match(/P\d{6}/) || [])[0];
     if (code) { const p = list.find(x => x.code === code); if (p) return p; }
     const narrow = l => {
-        for (const f of ['color', 'size']) { const hit = l.filter(p => p[f] && text.includes(aiNorm(p[f]))); if (hit.length) l = hit; }
+        l = l.filter(p => aiVariantOk(p, o, text, tokens));
+        for (const f of ['color', 'size']) { const hit = l.filter(x => { const v = productCS(x)[f]; return v && (f === 'size' ? tokens.includes(aiSizeKey(v)) : colorIn(v, o.mallProduct + ' / ' + o.option)); }); if (hit.length) l = hit; }
         return l;
     };
-    const name = aiNorm(o.mallProduct);
-    const steps = [
-        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) === name)),
-        list.filter(p => (p.mall_names || []).some(n => aiNorm(n.name) && (name.includes(aiNorm(n.name)) || aiNorm(n.name).includes(name)))),
-    ];
-    for (const s of steps) {
+    for (const s of aiNameSteps(o)) {
         const l = narrow(s);
         if (l.length === 1) return l[0];
         if (l.length > 1) return null;
+    }
+    return null;
+}
+// 쇼핑몰상품명이 같은 상품들 (컬러·사이즈 상관없이): 똑같은 이름 → 이름이 들어 있음
+function aiNameSteps(o) {
+    const list = aiOrder.products || [];
+    // 세트·SET·셋은 같은 말로, "/ 블랙 / M / 1개" 같은 뒷부분은 떼고 상품명끼리 비교 (color-words.js)
+    //  재고 등록 방식이 달라도 찾음 (2026-12-01): 상품명 칸에 '상품 / 컬러 / 사이즈 / 1개' 를 통째로 적은 재고,
+    //  쇼핑몰상품명 없이 도매상품명·컬러·사이즈 칸만 채운 재고
+    const name = nameKey(baseName(o.mallProduct));
+    const key = v => nameKey(baseName(v));
+    return [
+        list.filter(p => (p.mall_names || []).some(n => key(n.name) === name)),
+        list.filter(p => key(p.wholesale_product) === name),
+        list.filter(p => (p.mall_names || []).some(n => key(n.name) && (name.includes(key(n.name)) || key(n.name).includes(name)))),
+    ];
+}
+// 상품관리에 이 컬러·사이즈는 없지만 같은 상품명의 다른 컬러·사이즈가 있으면 그 도매처·도매상품명을 빌려 씀
+function aiSibling(o) {
+    for (const s of aiNameSteps(o)) {
+        // 도매처 '미기재' 상품은 다른 도매처가 있으면 빼고, 도매상품명 뒤 "/ 블랙 / M" 은 떼고 비교 (2026-12-01)
+        const known = s.filter(p => p.wholesale_product && !/^미기재$/.test(String(p.wholesale_company || '').trim()));
+        const pool = known.length ? known : s.filter(p => p.wholesale_product);
+        if (!pool.length) continue;
+        const base = p => String(p.wholesale_product || '').split(/\s*\/\s*/)[0];
+        const keys = new Set(pool.map(p => aiNorm(p.wholesale_company) + '|' + aiNorm(base(p))));
+        return keys.size === 1 ? { wholesale_company: pool[0].wholesale_company, wholesale_product: base(pool[0]) } : null;
     }
     return null;
 }
@@ -397,15 +461,15 @@ function aiBuyList(live) {
     const stockOf = id => buy ? (aiOrder.ownStock.get(id) || 0) : (aiOrder.stock.get(id) || 0);
     let fromStock = 0;
     live.forEach(o => {
-        const parts = aiOptionParts(o.option);
+        const parts = aiOrderCS(o);
         const p = o.match;
-        // 도매상품명을 모르면 쇼핑몰상품명으로 구분 (다른 상품이 한 줄로 합쳐지지 않게)
-        const key = p ? 'p' + p.id : [o.wholesaleCompany, o.wholesaleProduct || o.mallProduct, o.option].map(aiNorm).join('|');
+        // 도매상품명을 모르면 쇼핑몰상품명으로 구분 (다른 상품이 한 줄로 합쳐지지 않게). 컬러·사이즈가 다르면 다른 줄
+        const key = p ? 'p' + p.id : [o.wholesaleCompany, o.wholesaleProduct || o.mallProduct, parts[0], parts[1]].map(aiNorm).join('|');
         const row = map.get(key) || {
             company: (p && p.wholesale_company) || o.wholesaleCompany || '',
-            product: (p && p.wholesale_product) || o.wholesaleProduct || o.mallProduct || '',
-            color: p ? (p.color || '') : (parts[0] || ''),
-            size: p ? (p.size || '') : (parts[1] || ''),
+            product: (p && baseName(p.wholesale_product)) || o.wholesaleProduct || (o.option ? o.mallProduct : String(o.mallProduct || '').split(/\s*\/\s*/)[0]) || '',
+            color: p ? productCS(p).color : (parts[0] || ''),   // 컬러·사이즈 칸이 비면 상품명 '/ 블랙 / M' 에서
+            size: p ? productCS(p).size : (parts[1] || ''),
             ordered: 0, stock: p && useStock ? stockOf(p.id) : null, pid: p ? p.id : null,
             mall: new Set(),
         };
@@ -617,12 +681,12 @@ function aiFinalCheck(live, notes, np) {
 //  대상: 상품관리에 없던 줄 중 도매처명·도매상품명을 직접 적은 줄 ([쇼핑몰상품명으로 채우기] 한 줄은 제외)
 //  같은 도매처·도매상품·컬러·사이즈 상품이 이미 있으면 새로 만들지 않고 쇼핑몰상품명만 덧붙임. 재고는 건드리지 않음
 function aiNewProducts(live) {
-    const keyOf = (wc, wp, c, sz) => [wc, wp, c, sz].map(aiNorm).join('|');
+    const keyOf = (wc, wp, c, sz) => [wc, wp, colorKey(c), sz].map(aiNorm).join('|');   // 검정·블랙은 같은 컬러로
     const existing = new Map((aiOrder.products || []).map(p => [keyOf(p.wholesale_company, p.wholesale_product, p.color, p.size), p]));
     const creates = new Map(), adds = new Map();
     live.forEach(o => {
         if (o.match || o.wholesaleUnknown || !o.wholesaleCompany || !o.wholesaleProduct || !o.mallProduct) return;
-        const parts = aiOptionParts(o.option);
+        const parts = aiOrderCS(o);
         const color = parts[0] || '', size = parts[1] || '';
         const name = { platform: aiOrder.platform || '', name: o.mallProduct };
         const k = keyOf(o.wholesaleCompany, o.wholesaleProduct, color, size);
@@ -663,6 +727,7 @@ async function aiSaveNewProducts(np) {
 
 async function aiSubmit() {
     if (!canAddOrders()) { alert('관리자 승인 전이거나 이용이 정지된 계정은 주문을 등록할 수 없습니다.'); return; }
+    if (aiOrder.mode !== 'buy' && blockIfShipClosed()) return;
     const live = aiOrder.rows.filter(o => !o.removed);
     if (live.some(o => aiProblem(o).length)) { alert('받는분·연락처·주소·쇼핑몰상품명·도매처명·도매상품명 중 빈 칸이 있는 주문은 접수할 수 없어요.'); return; }
     if (!live.length) return;
@@ -771,7 +836,7 @@ async function aiBuyRemember() {
     aiOrder.rows.forEach(o => {
         if (o.match) return;
         o.match = aiMatch(o);
-        if (o.match) { o.wholesaleCompany = o.match.wholesale_company; o.wholesaleProduct = o.match.wholesale_product; }
+        if (o.match) { o.wholesaleCompany = o.match.wholesale_company; o.wholesaleProduct = baseName(o.match.wholesale_product); }
     });
     aiRender();
     if (msg) alert(msg + '\n다음부터 같은 상품은 도매처가 저절로 채워져요.');

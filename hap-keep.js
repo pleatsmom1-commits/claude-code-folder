@@ -29,11 +29,14 @@ async function hkEnsureProducts() {
 
 // 주문 상품명 → 우리 상품관리 상품 (쇼핑몰상품명 → 도매처·도매상품명 순서)
 function hkMatch(product, wholesaleCompany, wholesaleProduct) {
-    const m = aiMatch({ mallProduct: hkStrip(product), option: '' });
+    const o = { mallProduct: hkStrip(product), option: '' };
+    const m = aiMatch(o);
     if (m) return m;
     if (!wholesaleProduct) return null;
-    const list = (aiOrder.products || []).filter(p => aiNorm(p.wholesale_product) === aiNorm(wholesaleProduct)
-        && (!wholesaleCompany || aiNorm(p.wholesale_company) === aiNorm(wholesaleCompany)));
+    // 컬러·사이즈가 다른 상품은 빼고 찾음 (2026-11-30)
+    const text = aiNorm(o.mallProduct), tokens = aiOrderTokens(o);
+    const list = (aiOrder.products || []).filter(p => nameKey(baseName(p.wholesale_product)) === nameKey(baseName(wholesaleProduct))
+        && (!wholesaleCompany || aiNorm(p.wholesale_company) === aiNorm(wholesaleCompany)) && aiVariantOk(p, o, text, tokens));
     return list.length === 1 ? list[0] : null;
 }
 
