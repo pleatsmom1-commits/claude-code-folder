@@ -232,14 +232,14 @@
         const hasOpt = /[\/,]/.test(raw.replace(/\/\s*\d+\s*개\s*$/, ''));
         const tokens = raw.split(/[\s\/,:：()\[\]|]+/).map(sizeKey).filter(Boolean);
         const sizes = tokens.filter(t => SIZE_RE.test(t));
-        const variantOk = p => !hasOpt || ((!p.color || colorIn(p.color, raw)) && (!p.size || !sizes.length || tokens.includes(sizeKey(p.size))));
+        const variantOk = x => { if (!hasOpt) return true; const p = productCS(x); return (!p.color || colorIn(p.color, raw)) && (!p.size || !sizes.length || tokens.includes(sizeKey(p.size))); };
         const nameText = nameKey(raw);
         const narrow = list => {
             list = list.filter(variantOk);
             if (list.length <= 1) return list;
             // 컬러가 주문 상품명에 들어 있는 것만 → 그다음 사이즈 (주문서에 사이즈가 없으면 컬러만으로)
             for (const f of ['color', 'size']) {
-                const hit = list.filter(p => p[f] && (f === 'size' ? tokens.includes(sizeKey(p[f])) : colorIn(p[f], raw)));
+                const hit = list.filter(x => { const v = productCS(x)[f]; return v && (f === 'size' ? tokens.includes(sizeKey(v)) : colorIn(v, raw)); });
                 if (hit.length) list = hit;
             }
             return list;

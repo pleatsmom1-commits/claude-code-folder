@@ -263,6 +263,7 @@ const aiOrderTokens = o => String((o.mallProduct || '') + ' / ' + (o.option || '
 const aiHasOption = o => aiOptionParts(o.option).length > 0 || /[\/,]/.test(String(o.mallProduct || '').replace(/\/\s*\d+\s*개\s*$/, ''));
 function aiVariantOk(p, o, text, tokens) {
     if (!aiHasOption(o)) return true;
+    p = productCS(p);   // 컬러·사이즈 칸이 비면 도매상품명 "상품 / 블랙 / M" 에서 읽음 (color-words.js)
     if (p.color && !colorIn(p.color, (o.mallProduct || '') + ' / ' + (o.option || ''))) return false;   // 같은 색 다른 말(검정=블랙)은 같게 (color-words.js)
     const sizes = tokens.filter(t => AI_SIZE_RE.test(t));
     if (p.size && sizes.length && !tokens.includes(aiSizeKey(p.size))) return false;
@@ -286,7 +287,7 @@ function aiMatch(o) {
     if (code) { const p = list.find(x => x.code === code); if (p) return p; }
     const narrow = l => {
         l = l.filter(p => aiVariantOk(p, o, text, tokens));
-        for (const f of ['color', 'size']) { const hit = l.filter(p => p[f] && (f === 'size' ? tokens.includes(aiSizeKey(p[f])) : colorIn(p[f], o.mallProduct + ' / ' + o.option))); if (hit.length) l = hit; }
+        for (const f of ['color', 'size']) { const hit = l.filter(x => { const v = productCS(x)[f]; return v && (f === 'size' ? tokens.includes(aiSizeKey(v)) : colorIn(v, o.mallProduct + ' / ' + o.option)); }); if (hit.length) l = hit; }
         return l;
     };
     for (const s of aiNameSteps(o)) {
@@ -308,9 +309,13 @@ function aiNameSteps(o) {
 // 상품관리에 이 컬러·사이즈는 없지만 같은 상품명의 다른 컬러·사이즈가 있으면 그 도매처·도매상품명을 빌려 씀
 function aiSibling(o) {
     for (const s of aiNameSteps(o)) {
-        if (!s.length) continue;
-        const keys = new Set(s.map(p => aiNorm(p.wholesale_company) + '|' + aiNorm(p.wholesale_product)));
-        return keys.size === 1 && s[0].wholesale_product ? s[0] : null;
+        // 도매처 '미기재' 상품은 다른 도매처가 있으면 빼고, 도매상품명 뒤 "/ 블랙 / M" 은 떼고 비교 (2026-12-01)
+        const known = s.filter(p => p.wholesale_product && !/^미기재$/.test(String(p.wholesale_company || '').trim()));
+        const pool = known.length ? known : s.filter(p => p.wholesale_product);
+        if (!pool.length) continue;
+        const base = p => String(p.wholesale_product || '').split(/\s*\/\s*/)[0];
+        const keys = new Set(pool.map(p => aiNorm(p.wholesale_company) + '|' + aiNorm(base(p))));
+        return keys.size === 1 ? { wholesale_company: pool[0].wholesale_company, wholesale_product: base(pool[0]) } : null;
     }
     return null;
 }
