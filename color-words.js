@@ -50,7 +50,11 @@ const nameKey = v => colorNorm(String(v ?? '')
 // 상품관리 상품의 컬러·사이즈 (2026-12-01): 컬러·사이즈 칸이 비어 있고 도매상품명·쇼핑몰상품명에
 //  "12번면슬렉스 / 블랙 / M" 처럼 적혀 있으면 그 글자를 컬러·사이즈로 봄
 //  (예전엔 칸이 비었다고 모든 컬러·사이즈 주문과 짝지어서, 화이트/M 주문이 블랙/M 상품·재고로 잡혔음)
-const PRODUCT_SIZE_RE = /^(\d?x{0,3}[sml]|xs|xxs|\d?xl|free|f|프리|프리사이즈|원사이즈|onesize|\d{2,3}(호|cm|mm)?)(\(.*\))?$/i;
+// 사이즈로 보는 글자: S·M·L·XL·FREE·55·66, '1번·2번' (2026-12-01 대표님 재고 예시 '어니언 레이어드니트 / 블랙 / 2번')
+const SIZE_WORD_RE = /^(\d?x{0,3}[sml]|xs|xxs|\d?xl|free|f|프리|프리사이즈|원사이즈|onesize|\d{2,3}(호|cm|mm)?|\d{1,2}번)$/i;
+const PRODUCT_SIZE_RE = { test: v => SIZE_WORD_RE.test(String(v).replace(/\(.*\)$/, '')) };
+// 상품명 앞부분만: "12번면슬렉스 / 블랙 / M / 1개" → "12번면슬렉스" (컬러·사이즈를 상품명 칸에 같이 적은 재고도 찾게)
+const baseName = v => String(v ?? '').split(/\s*\/\s*/)[0].trim();
 function productCS(p) {
     if (!p) return { color: '', size: '' };
     if (p.color && p.size) return { color: p.color, size: p.size };

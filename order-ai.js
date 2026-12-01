@@ -220,7 +220,7 @@ function aiBuildRows(rows, mapping) {
         o.match = aiMatch(o);
         const sib = o.match || o.fileWholesaleProduct ? null : aiSibling(o);
         o.wholesaleCompany = o.match ? o.match.wholesale_company : o.fileWholesaleCompany || (sib ? sib.wholesale_company : '');
-        o.wholesaleProduct = o.match ? o.match.wholesale_product : o.fileWholesaleProduct || (sib ? sib.wholesale_product : '');
+        o.wholesaleProduct = o.match ? baseName(o.match.wholesale_product) : o.fileWholesaleProduct || (sib ? sib.wholesale_product : '');
         o.wholesaleUnknown = false;
         o.dup = aiLooksDuplicate(o);
     });
@@ -254,7 +254,7 @@ async function aiLoadOwnStock() {
 //  예전: 같은 상품명 상품이 하나뿐이면 컬러·사이즈가 달라도 그 상품으로 잡음 → 블랙/XL 주문이 '블랙 L' 로,
 //        그레이/L 주문도 '블랙 L' 로 잡혀 사입할 상품 목록에 블랙 L 2개로 나옴. 'XL' 안에 'L' 글자가 있어 L 로 잡히기도 함
 //  지금: 주문에 컬러·사이즈가 적혀 있으면 상품관리의 컬러·사이즈와 맞는 것만 같은 상품으로 봄 (사이즈는 글자 통째로 비교)
-const AI_SIZE_RE = /^(\d?x{0,3}[sml]|xs|xxs|\d?xl|free|f|프리|프리사이즈|원사이즈|onesize|\d{2,3}(호|cm|mm)?)$/i;
+const AI_SIZE_RE = SIZE_WORD_RE;   // color-words.js
 const aiSizeKey = v => { const t = aiNorm(v).replace(/사이즈$/, ''); return /^(free|f|프리|원|one)$/.test(t) ? 'free' : t; };
 // 주문 글자를 조각으로: "삼각골지폴라 / 블랙 / XL / 1개" → [삼각골지폴라, 블랙, xl, 1개]
 const aiOrderTokens = o => String((o.mallProduct || '') + ' / ' + (o.option || ''))
@@ -300,10 +300,15 @@ function aiMatch(o) {
 // 쇼핑몰상품명이 같은 상품들 (컬러·사이즈 상관없이): 똑같은 이름 → 이름이 들어 있음
 function aiNameSteps(o) {
     const list = aiOrder.products || [];
-    const name = nameKey(o.mallProduct);   // 세트·SET·셋은 같은 말로 (color-words.js)
+    // 세트·SET·셋은 같은 말로, "/ 블랙 / M / 1개" 같은 뒷부분은 떼고 상품명끼리 비교 (color-words.js)
+    //  재고 등록 방식이 달라도 찾음 (2026-12-01): 상품명 칸에 '상품 / 컬러 / 사이즈 / 1개' 를 통째로 적은 재고,
+    //  쇼핑몰상품명 없이 도매상품명·컬러·사이즈 칸만 채운 재고
+    const name = nameKey(baseName(o.mallProduct));
+    const key = v => nameKey(baseName(v));
     return [
-        list.filter(p => (p.mall_names || []).some(n => nameKey(n.name) === name)),
-        list.filter(p => (p.mall_names || []).some(n => nameKey(n.name) && (name.includes(nameKey(n.name)) || nameKey(n.name).includes(name)))),
+        list.filter(p => (p.mall_names || []).some(n => key(n.name) === name)),
+        list.filter(p => key(p.wholesale_product) === name),
+        list.filter(p => (p.mall_names || []).some(n => key(n.name) && (name.includes(key(n.name)) || key(n.name).includes(name)))),
     ];
 }
 // 상품관리에 이 컬러·사이즈는 없지만 같은 상품명의 다른 컬러·사이즈가 있으면 그 도매처·도매상품명을 빌려 씀
@@ -462,9 +467,9 @@ function aiBuyList(live) {
         const key = p ? 'p' + p.id : [o.wholesaleCompany, o.wholesaleProduct || o.mallProduct, parts[0], parts[1]].map(aiNorm).join('|');
         const row = map.get(key) || {
             company: (p && p.wholesale_company) || o.wholesaleCompany || '',
-            product: (p && p.wholesale_product) || o.wholesaleProduct || (o.option ? o.mallProduct : String(o.mallProduct || '').split(/\s*\/\s*/)[0]) || '',
-            color: p ? (p.color || '') : (parts[0] || ''),
-            size: p ? (p.size || '') : (parts[1] || ''),
+            product: (p && baseName(p.wholesale_product)) || o.wholesaleProduct || (o.option ? o.mallProduct : String(o.mallProduct || '').split(/\s*\/\s*/)[0]) || '',
+            color: p ? productCS(p).color : (parts[0] || ''),   // 컬러·사이즈 칸이 비면 상품명 '/ 블랙 / M' 에서
+            size: p ? productCS(p).size : (parts[1] || ''),
             ordered: 0, stock: p && useStock ? stockOf(p.id) : null, pid: p ? p.id : null,
             mall: new Set(),
         };
@@ -831,7 +836,7 @@ async function aiBuyRemember() {
     aiOrder.rows.forEach(o => {
         if (o.match) return;
         o.match = aiMatch(o);
-        if (o.match) { o.wholesaleCompany = o.match.wholesale_company; o.wholesaleProduct = o.match.wholesale_product; }
+        if (o.match) { o.wholesaleCompany = o.match.wholesale_company; o.wholesaleProduct = baseName(o.match.wholesale_product); }
     });
     aiRender();
     if (msg) alert(msg + '\n다음부터 같은 상품은 도매처가 저절로 채워져요.');

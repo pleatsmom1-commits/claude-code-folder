@@ -35,7 +35,7 @@ function hkMatch(product, wholesaleCompany, wholesaleProduct) {
     if (!wholesaleProduct) return null;
     // 컬러·사이즈가 다른 상품은 빼고 찾음 (2026-11-30)
     const text = aiNorm(o.mallProduct), tokens = aiOrderTokens(o);
-    const list = (aiOrder.products || []).filter(p => aiNorm(p.wholesale_product) === aiNorm(wholesaleProduct)
+    const list = (aiOrder.products || []).filter(p => nameKey(baseName(p.wholesale_product)) === nameKey(baseName(wholesaleProduct))
         && (!wholesaleCompany || aiNorm(p.wholesale_company) === aiNorm(wholesaleCompany)) && aiVariantOk(p, o, text, tokens));
     return list.length === 1 ? list[0] : null;
 }

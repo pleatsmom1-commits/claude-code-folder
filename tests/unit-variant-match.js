@@ -58,6 +58,23 @@ T.aiOrder.products = [T.aiOrder.products[0]];
 const sib2 = T.aiSibling({ mallProduct: '12번면슬렉스', option: '화이트/M' }) || {};
 check('미기재뿐이면 도매상품명에서 "/ 블랙 / M" 은 떼고 빌려 씀', sib2.wholesale_product === '12번면슬렉스', JSON.stringify(sib2));
 T.aiOrder.products = saved;
+// 대표님 재고 예시 (2026-12-01, 대륙의실수샵): 두 가지 등록 방식
+T.aiOrder.products = [
+  { id: 1085, wholesale_company: '미기재', wholesale_product: '12번면슬렉스 / 블랙 / M / 1개', color: '', size: '', mall_names: [{ name: '12번면슬렉스 / 블랙 / M / 1개' }] },
+  { id: 1086, wholesale_company: '미기재', wholesale_product: '어니언 레이어드니트 / 블랙 / 2번 / 1개', color: '', size: '', mall_names: [{ name: '어니언 레이어드니트 / 블랙 / 2번 / 1개' }] },
+  { id: 1087, wholesale_company: '미기재', wholesale_product: '어니언 레이어드니트 / 크림 / 2번 / 1개', color: '', size: '', mall_names: [{ name: '어니언 레이어드니트 / 크림 / 2번 / 1개' }] },
+  { id: 1120, wholesale_company: '미기재', wholesale_product: '필 니트 맨투맨세트 / 차콜 / FREE / 1개', color: '', size: '', mall_names: [{ name: '필 니트 맨투맨세트 / 차콜 / FREE / 1개' }] },
+  { id: 1146, wholesale_company: '스네치', wholesale_product: '소프트골덴패딩', color: '블랙', size: 'FREE', mall_names: [{ name: '소프트골덴패딩' }] },
+  { id: 1173, wholesale_company: '블루라벨', wholesale_product: '12번면바지', color: '흰색', size: 'S', mall_names: [] },
+];
+const R = (n, opt) => id({ mallProduct: n, option: opt });
+[['12번면슬렉스', '블랙/M', 1085], ['12번면슬렉스', '화이트/M', null], ['12번면슬렉스 / 블랙 / M', '', 1085], ['어니언 레이어드니트', '블랙/2번', 1086], ['어니언 레이어드니트', '크림/2번', 1087],
+ ['어니언 레이어드니트', '블랙/1번', null], ['어니언레이어드니트 / 크림 / 2번', '', 1087], ['필 니트 맨투맨 SET', '차콜/FREE', 1120], ['필 니트 맨투맨세트', '챠콜/F', 1120], ['소프트골덴패딩', '검정/FREE', 1146],
+ ['12번면바지', '화이트/S', 1173], ['12번면바지 / 흰색 / S', '', 1173], ['12번면바지', '화이트/M', null]]
+  .forEach(([n, o, want]) => check(`재고예시: ${n} ${o} → ${want || '못 찾음'}`, R(n, o) === want, R(n, o)));
+const m1085 = T.aiMatch({ mallProduct: '12번면슬렉스', option: '블랙/M' });
+check('(킵) 기존 주문 "(킵)12번면바지 / 화이트 / S / 1개" → 1173', (T.hkMatch('(킵)12번면바지 / 화이트 / S / 1개', '블루라벨', '12번면바지') || {}).id === 1173, '');
+T.aiOrder.products = saved;
 check('(킵) 주문 상품명 찾기도 사이즈 구분', (T.hkMatch('(킵)삼각골지폴라 / 블랙 / XL / 1개', '묵찌빠', '삼각골지폴라') || {}).id === undefined
   && (T.hkMatch('(킵)삼각골지폴라 / 블랙 / L / 1개', '묵찌빠', '삼각골지폴라') || {}).id === 1, '');
 console.log(`\nRESULT: ${pass}/${pass + fail} passed`);
