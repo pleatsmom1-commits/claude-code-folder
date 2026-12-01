@@ -75,6 +75,12 @@ const R = (n, opt) => id({ mallProduct: n, option: opt });
 const m1085 = T.aiMatch({ mallProduct: '12번면슬렉스', option: '블랙/M' });
 check('(킵) 기존 주문 "(킵)12번면바지 / 화이트 / S / 1개" → 1173', (T.hkMatch('(킵)12번면바지 / 화이트 / S / 1개', '블루라벨', '12번면바지') || {}).id === 1173, '');
 T.aiOrder.products = saved;
+// 사이즈 괄호·같은 말 (2026-12-01 점검)
+T.aiOrder.products = [{ id: 501, wholesale_company: 'a', wholesale_product: '바지', color: '블랙', size: 'M(55-66)', mall_names: [{ name: '와이드바지' }] },
+  { id: 502, wholesale_company: 'a', wholesale_product: '티', color: '블랙', size: 'XXL', mall_names: [{ name: '반팔티' }] }];
+[['와이드바지', '블랙/M(55-66)', 501], ['와이드바지', '블랙/M', 501], ['와이드바지', '블랙/L', null], ['반팔티', '블랙/2XL', 502], ['반팔티', '블랙/XXL', 502], ['반팔티', '블랙/XL', null]]
+  .forEach(([n, o, want]) => check(`사이즈: ${n} ${o} → ${want || '못 찾음'}`, R(n, o) === want, R(n, o)));
+T.aiOrder.products = saved;
 check('(킵) 주문 상품명 찾기도 사이즈 구분', (T.hkMatch('(킵)삼각골지폴라 / 블랙 / XL / 1개', '묵찌빠', '삼각골지폴라') || {}).id === undefined
   && (T.hkMatch('(킵)삼각골지폴라 / 블랙 / L / 1개', '묵찌빠', '삼각골지폴라') || {}).id === 1, '');
 console.log(`\nRESULT: ${pass}/${pass + fail} passed`);
