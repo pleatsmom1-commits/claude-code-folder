@@ -46,3 +46,21 @@ function colorIn(color, raw) {
 const nameKey = v => colorNorm(String(v ?? '')
     .replace(/(^|[\s\/,()\[\]+])(\d*)\s*(set|셋|세트)(?=$|[\s\/,()\[\]+])/gi, '$1$2세트')
     .replace(/([가-힣])set(?=$|[\s\/,()\[\]+\d])/gi, '$1세트'));
+
+// 상품관리 상품의 컬러·사이즈 (2026-12-01): 컬러·사이즈 칸이 비어 있고 도매상품명·쇼핑몰상품명에
+//  "12번면슬렉스 / 블랙 / M" 처럼 적혀 있으면 그 글자를 컬러·사이즈로 봄
+//  (예전엔 칸이 비었다고 모든 컬러·사이즈 주문과 짝지어서, 화이트/M 주문이 블랙/M 상품·재고로 잡혔음)
+const PRODUCT_SIZE_RE = /^(\d?x{0,3}[sml]|xs|xxs|\d?xl|free|f|프리|프리사이즈|원사이즈|onesize|\d{2,3}(호|cm|mm)?)(\(.*\))?$/i;
+function productCS(p) {
+    if (!p) return { color: '', size: '' };
+    if (p.color && p.size) return { color: p.color, size: p.size };
+    const texts = [p.wholesale_product].concat((p.mall_names || []).map(n => n && n.name));
+    for (const t of texts) {
+        const parts = String(t || '').split(/\s*\/\s*/).slice(1).map(x => x.trim()).filter(x => x && !/^\d+\s*개$/.test(x));
+        if (!parts.length) continue;
+        const size = parts.find(x => PRODUCT_SIZE_RE.test(colorNorm(x)));
+        const color = parts.find(x => x !== size);
+        return { color: p.color || color || '', size: p.size || size || '' };
+    }
+    return { color: p.color || '', size: p.size || '' };
+}

@@ -44,6 +44,20 @@ T.aiOrder.products.push(P(11, '도안', '아노락세트', '블랙', 'M', '하�
 const N = n => id({ mallProduct: n, option: '블랙/M' });
 ['하이웨이 아노락 세트', '하이웨이 아노락 SET', '하이웨이 아노락 set', '하이웨이 아노락 셋', '하이웨이 아노락SET', '하이웨이아노락세트'].forEach(n => check(`${n} → 11번`, N(n) === 11, N(n)));
 check('셋업은 세트가 아님 (린넨 셋업 그대로 찾음)', N('린넨 셋업') === 12 && N('린넨 세트업') === null, N('린넨 셋업') + ',' + N('린넨 세트업'));
+// 컬러·사이즈 칸이 빈 상품: 도매상품명 "12번면슬렉스 / 블랙 / M" 에서 읽음 (2026-12-01, P001085 같은 경우)
+const saved = T.aiOrder.products;
+T.aiOrder.products = [{ id: 85, code: 'P001085', wholesale_company: '미기재', wholesale_product: '12번면슬렉스 / 블랙 / M', color: '', size: '', mall_names: [{ name: '12번면슬렉스' }] }];
+check('빈 칸 상품(블랙/M): 화이트/M 주문은 안 잡힘', id({ mallProduct: '12번면슬렉스', option: '화이트/M' }) === null, id({ mallProduct: '12번면슬렉스', option: '화이트/M' }));
+check('빈 칸 상품(블랙/M): 블랙/M 주문은 잡힘', id({ mallProduct: '12번면슬렉스', option: '블랙/M' }) === 85, id({ mallProduct: '12번면슬렉스', option: '블랙/M' }));
+check('빈 칸 상품(블랙/M): 상품명에 옵션 화이트/M 도 안 잡힘', id({ mallProduct: '12번면슬렉스 / 화이트 / M', option: '' }) === null, '');
+check('(킵) 기존 주문 "(킵)12번면슬렉스 / 화이트 / M / 1개" 도 안 잡힘', T.hkMatch('(킵)12번면슬렉스 / 화이트 / M / 1개', '미기재', '12번면슬렉스 / 블랙 / M') === null, '');
+T.aiOrder.products.push({ id: 86, code: 'P000086', wholesale_company: '블루라벨', wholesale_product: '12번면슬렉스', color: '블랙', size: 'S', mall_names: [{ name: '12번면슬렉스' }] });
+const sib = T.aiSibling({ mallProduct: '12번면슬렉스', option: '화이트/M' }) || {};
+check('없는 컬러는 미기재 말고 블루라벨 도매처를 빌려 씀', sib.wholesale_company === '블루라벨' && sib.wholesale_product === '12번면슬렉스', JSON.stringify(sib));
+T.aiOrder.products = [T.aiOrder.products[0]];
+const sib2 = T.aiSibling({ mallProduct: '12번면슬렉스', option: '화이트/M' }) || {};
+check('미기재뿐이면 도매상품명에서 "/ 블랙 / M" 은 떼고 빌려 씀', sib2.wholesale_product === '12번면슬렉스', JSON.stringify(sib2));
+T.aiOrder.products = saved;
 check('(킵) 주문 상품명 찾기도 사이즈 구분', (T.hkMatch('(킵)삼각골지폴라 / 블랙 / XL / 1개', '묵찌빠', '삼각골지폴라') || {}).id === undefined
   && (T.hkMatch('(킵)삼각골지폴라 / 블랙 / L / 1개', '묵찌빠', '삼각골지폴라') || {}).id === 1, '');
 console.log(`\nRESULT: ${pass}/${pass + fail} passed`);
