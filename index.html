@@ -4691,7 +4691,7 @@
                 const waiting = new Set(ordersMaster.filter(o => normCompanyName(o.seller_company) === normCompanyName(m.company) && o.status === '접수대기').map(o => o.order_no ?? o.id)).size;
                 box.innerHTML = `<span class="inline-flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">✅ 우리 거래처 <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white">${escapeHtml(m.company)}</span> 와 같은 업체예요 → 이 업체 접수 목록에 합쳐집니다 (지금 접수대기 ${waiting}건 → ${waiting + 1}건)</span>`;
             } else {
-                box.innerHTML = '<span class="inline-flex px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold">⚠ 같은 이름의 거래처가 없어요 → 입력한 이름으로 새 업체 칸이 생깁니다. 거래처라면 목록에서 골라주세요.</span>';
+                box.innerHTML = '<span class="inline-flex flex-wrap px-2 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 font-bold">🆕 회원가입하지 않은 업체예요 → 입력한 상호 그대로 접수됩니다 (관리자 접수 목록에 이 상호 칸이 새로 생겨요). 가입한 거래처인데 이름을 잘못 쓴 거라면 목록에서 골라주세요.</span>';
             }
         }
         // 접수 종류: store(일반/당일택배) · fulfillment(풀필먼트접수) · keep(보관요청) — 셀러 화면과 같은 항목으로 받습니다.
@@ -4877,7 +4877,7 @@
                     keep_memo: memo
                 };
             }
-            if (!m && !confirm(`'${company}' 은(는) 우리 거래처 목록에 없는 이름이에요.\n새 업체로 따로 접수할까요?\n\n(거래처라면 [취소]를 누르고 목록에서 골라주세요)`)) return;
+            if (!m && !confirm(`'${company}' 은(는) 회원가입하지 않은 업체예요.\n이 상호로 접수할까요?\n\n(가입한 거래처인데 이름을 잘못 쓴 거라면 [취소]를 누르고 목록에서 골라주세요)`)) return;
             newOrder = {
                 id: generateOrderId(ADMIN_ADD_PREFIX),
                 order_type: type,
