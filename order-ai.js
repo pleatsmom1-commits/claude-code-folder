@@ -255,7 +255,7 @@ async function aiLoadOwnStock() {
 //        그레이/L 주문도 '블랙 L' 로 잡혀 사입할 상품 목록에 블랙 L 2개로 나옴. 'XL' 안에 'L' 글자가 있어 L 로 잡히기도 함
 //  지금: 주문에 컬러·사이즈가 적혀 있으면 상품관리의 컬러·사이즈와 맞는 것만 같은 상품으로 봄 (사이즈는 글자 통째로 비교)
 const AI_SIZE_RE = SIZE_WORD_RE;   // color-words.js
-const aiSizeKey = v => { const t = aiNorm(v).replace(/사이즈$/, ''); return /^(free|f|프리|원|one)$/.test(t) ? 'free' : t; };
+const aiSizeKey = v => sizeKey(v);   // color-words.js (FREE=F, XXL=2XL)
 // 주문 글자를 조각으로: "삼각골지폴라 / 블랙 / XL / 1개" → [삼각골지폴라, 블랙, xl, 1개]
 const aiOrderTokens = o => String((o.mallProduct || '') + ' / ' + (o.option || ''))
     .split(/[\s\/,:：()\[\]|]+/).map(t => t.replace(/^(컬러|색상|색깔|color|colour|사이즈|size|옵션|선택)[=]?/i, '')).map(aiSizeKey).filter(Boolean);
@@ -266,7 +266,7 @@ function aiVariantOk(p, o, text, tokens) {
     p = productCS(p);   // 컬러·사이즈 칸이 비면 도매상품명 "상품 / 블랙 / M" 에서 읽음 (color-words.js)
     if (p.color && !colorIn(p.color, (o.mallProduct || '') + ' / ' + (o.option || ''))) return false;   // 같은 색 다른 말(검정=블랙)은 같게 (color-words.js)
     const sizes = tokens.filter(t => AI_SIZE_RE.test(t));
-    if (p.size && sizes.length && !tokens.includes(aiSizeKey(p.size))) return false;
+    if (p.size && sizes.length && !sizeIn(p.size, tokens)) return false;
     return true;
 }
 // 주문에 적힌 컬러·사이즈 [컬러, 사이즈]. 옵션 칸이 없으면 상품명 뒤쪽 "/ 블랙 / XL" 에서 찾음
@@ -287,7 +287,7 @@ function aiMatch(o) {
     if (code) { const p = list.find(x => x.code === code); if (p) return p; }
     const narrow = l => {
         l = l.filter(p => aiVariantOk(p, o, text, tokens));
-        for (const f of ['color', 'size']) { const hit = l.filter(x => { const v = productCS(x)[f]; return v && (f === 'size' ? tokens.includes(aiSizeKey(v)) : colorIn(v, o.mallProduct + ' / ' + o.option)); }); if (hit.length) l = hit; }
+        for (const f of ['color', 'size']) { const hit = l.filter(x => { const v = productCS(x)[f]; return v && (f === 'size' ? sizeIn(v, tokens) : colorIn(v, o.mallProduct + ' / ' + o.option)); }); if (hit.length) l = hit; }
         return l;
     };
     for (const s of aiNameSteps(o)) {

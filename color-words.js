@@ -68,3 +68,13 @@ function productCS(p) {
     }
     return { color: p.color || '', size: p.size || '' };
 }
+
+// 사이즈 같은 말 (2026-12-01 점검): FREE=F=프리, XXL=2XL, XXXL=3XL. 'M(55-66)' 처럼 괄호가 붙은 사이즈는 괄호 앞(M)으로도 비교
+const sizeKey = v => {
+    const t = colorNorm(v).replace(/사이즈$/, '');
+    if (/^(free|f|프리|원|one|onesize|원사이즈|프리사이즈)$/.test(t)) return 'free';
+    const m = t.match(/^(x{2,4})l$/);
+    return m ? m[1].length + 'xl' : t;
+};
+// 상품관리 사이즈(size)가 주문 낱말(tokens: sizeKey 로 정리한 것)에 있는지
+const sizeIn = (size, tokens) => tokens.includes(sizeKey(size)) || tokens.includes(sizeKey(String(size ?? '').replace(/\s*\(.*\)\s*$/, '')));
