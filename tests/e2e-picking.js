@@ -26,7 +26,7 @@ const norm = v => String(v || '').replace(/\s/g, '').toLowerCase();
 const now = () => new Date().toISOString();
 const ago = h => new Date(Date.now() - h * 3600000).toISOString();
 const P = (id, code, company, wc, wp, color, size, mall) => ({ id, code, company, wholesale_company: wc, wholesale_product: wp, color, size, mall_names: mall ? [{ platform: '스마트스토어', name: mall }] : [], deleted_at: null });
-const O = (id, no, company, product, qty, created, extra = {}) => ({ id, order_no: no, item_no: 1, seller_company: company, recipient: '받는' + no, product, qty, created_at: created, order_type: 'fulfillment', ship_status: '미출고', wholesale_company: '', wholesale_product: '', ...extra });
+const O = (id, no, company, product, qty, created, extra = {}) => ({ id, order_no: no, item_no: 1, seller_company: company, recipient: '받는' + no, product, qty, created_at: created, order_type: 'fulfillment', ship_status: '미출고', status: '접수대기', wholesale_company: '', wholesale_product: '', ...extra });
 const tables = {
   products: [
     P(1, 'P000001', '가나샵', '도매A', '꽃니트', '검정', 'F', '플라워 니트'),
@@ -38,6 +38,7 @@ const tables = {
     { product_id: 1, company: '가나샵', qty_a: 1, qty_b: 2, qty_defect: 0, location: 'G-1' },
     { product_id: 2, company: '가나샵', qty_a: 5, qty_b: 0, qty_defect: 3, location: 'A-1' },
     { product_id: 3, company: '가나샵', qty_a: 0, qty_b: 0, qty_defect: 0, location: '' },
+    { product_id: 4, company: '다라상회', qty_a: 3, qty_b: 0, qty_defect: 0, location: 'B-2' },
   ],
   product_aliases: [], order_stock_picks: [], inventory_moves: [],
   orders: [
@@ -49,6 +50,9 @@ const tables = {
     O('o6', 6, '가나샵', '플라워 니트', 1, ago(2)),
     O('o7', 7, '가나샵', '플라워 니트 아이보리', 1, ago(1.5), { order_type: 'store_post' }),
     O('o8', 8, '가나샵', '플라워 니트 아이보리', 1, ago(24 * 5)),
+    O('k1', 11, '가나샵', '(킵)플라워 니트 검정', 1, ago(1)),          // 재고 1개를 o1 이 먼저 씀 → 재고 없음
+    O('k2', 12, '가나샵', '(킵)없는상품', 1, ago(1)),                  // 재고 못 찾음
+    O('k3', 13, '다라상회', '(킵)딴이름 체인', 1, ago(1)),             // 재고 이름이 아예 다름 → 검색해서 연결
   ],
   couriers: [], address_book: [], pickup_requests: [], settlements: [], settle_contacts: [], stock_items: [],
 };
@@ -66,6 +70,11 @@ function whoFrom(headers) {
 function applyFilters(rows, url) {
   for (const [k, v] of url.searchParams) {
     if (['select', 'order', 'offset', 'limit', 'columns', 'on_conflict'].includes(k)) continue;
+    if (k === 'or') {   // or=(product.like.*킵*,wholesale_company.like.*킵건*)
+      const conds = decodeURIComponent(v).slice(1, -1).split(',').map(c => { const [col, op, ...rest] = c.split('.'); return { col, op, pat: rest.join('.') }; });
+      rows = rows.filter(r => conds.some(c => c.op === 'like' && new RegExp('^' + c.pat.split('*').map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(String(r[c.col] ?? ''))));
+      continue;
+    }
     if (v.startsWith('eq.')) rows = rows.filter(r => String(r[k]) === decodeURIComponent(v.slice(3)));
     else if (v === 'is.null') rows = rows.filter(r => r[k] == null);
     else if (v.startsWith('gte.')) rows = rows.filter(r => String(r[k]) >= v.slice(4));
@@ -183,63 +192,86 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   check('재고 출고 tab loads picking.html', !!frame && (await frame.textContent('#pick-list')).includes('P000002'));
   await page.screenshot({ path: path.join(__dirname, 'out', 'shot-admin-tabs.png') });
 
-  // ---------- 계산 ----------
+  // ---------- 계산 (2026-12-05 한 표: 출고 가능 / 재고 못 찾음 / 재고 없음) ----------
   await page.goto(PAGE); await page.waitForTimeout(1500);
-  const stats = await flat('#stats');
-  check('6 orders loaded (store_post, old order excluded)', stats.includes('6 불러온 주문'), stats);
-  let pick = await flat('#pick-list');
-  check('pick list: o1 (검정, earliest) + o3 (아이보리 x2)', pick.includes('1-1 받는1') && pick.includes('3-1 받는3') && !pick.includes('받는2'), pick);
-  check('pick list sorted by 위치 (A-1 before G-1)', pick.indexOf('A-1') < pick.indexOf('G-1'));
-  let buy = await flat('#buy-list');
-  check('buy: 꽃니트 검정 need 1 (o2, stock taken by o1) with 미상품화 note', /꽃니트 검정 F .*1 1 1 미상품화 2개/.test(buy), buy);
-  check('buy: 청바지 via 도매처·도매상품명 need 1', /도매B 청바지 S .*1 0 1/.test(buy), buy);
-  check('buy: unmatched order listed with note', buy.includes('모르는상품') && buy.includes('상품관리에서 못 찾음'));
-  let chk = await flat('#check-list');
-  check('check box: unmatched o5 + ambiguous o6', chk.includes('모르는상품') && chk.includes('5-1') && chk.includes('6-1') && chk.includes('후보 2개'), chk);
-  check('defective stock not used (아이보리 불량 3 ignored)', true);
+  const rowOf = no => page.locator('#pick-list tr').filter({ hasText: new RegExp(`(^|\\s)${no}-1 받는${no}$`) });
+  const rowText = async no => (await rowOf(no).innerText()).replace(/\s+/g, ' ');
+  const filters = await flat('#filters');
+  check('chips: 전체 6 · 출고 가능 2 · 재고 못 찾음 3 · 재고 없음 1', /전체 6/.test(filters) && /출고 가능 2/.test(filters) && /재고 못 찾음 3/.test(filters) && /재고 없음 1/.test(filters), filters);
+  check('o1 (no 킵, stock) 출고 가능 + (킵) 붙는다는 안내', /출고 가능.*\(킵\) 없이 접수/.test(await rowText(1)), await rowText(1));
+  check('o3 출고 가능 x2', /출고 가능.*A-1.*2/.test(await rowText(3)));
+  check('k1 재고 없음 (먼저 들어온 주문이 씀)', /재고 없음.*먼저 들어온 주문이 씀/.test(await rowText(11)), await rowText(11));
+  check('k2 재고 못 찾음', /재고 못 찾음/.test(await rowText(12)));
+  check('o6 (no 킵, 후보 2개 재고 있음) 재고 못 찾음', /재고 못 찾음.*비슷한 재고 2개/.test(await rowText(6)), await rowText(6));
+  check('non-킵 orders without stock (o2,o4,o5) not in table', !(await flat('#pick-list')).match(/받는2 |받는4 |받는5 /));
+  check('only 출고 가능 rows have checkbox', (await page.locator('.pick-check').count()) === 2);
+  let buy = (await page.locator('#buy-list').textContent()).replace(/\s+/g, ' ');
+  check('buy list still has 청바지·못 찾은 상품', buy.includes('청바지') && buy.includes('모르는상품') && buy.includes('재고에서 못 찾음'), buy);
+  await page.click('#filters button:has-text("재고 없음")'); await page.waitForTimeout(200);
+  check('filter chip shows only 재고 없음', (await page.locator('#pick-list tr').count()) === 1);
+  await page.click('#filters button:has-text("전체")'); await page.waitForTimeout(200);
 
-  // ---------- 상품 고르기 → 다음부터 자동 ----------
-  await page.locator('#check-list tr', { hasText: '6-1' }).locator('select').selectOption('2'); await page.waitForTimeout(600);
-  check('alias saved for ambiguous order', tables.product_aliases.some(a => a.alias === '플라워 니트' && a.product_id === 2));
-  pick = await flat('#pick-list');
-  check('o6 now in pick list', pick.includes('6-1 받는6'));
-  await page.locator('#check-list tr', { hasText: '모르는상품' }).locator('select').selectOption('3'); await page.waitForTimeout(600);
-  buy = await flat('#buy-list');
-  check('o5 matched to 청바지 -> need 2, no more 못 찾음', /도매B 청바지 S .*2 0 2/.test(buy) && !buy.includes('못 찾음'), buy);
-  check('check box hidden when all resolved', !(await page.isVisible('#check-box')));
+  // ---------- 재고 검색 · 연결 ----------
+  await page.fill('#search-q', '도매C'); await page.waitForTimeout(200);
+  check('free search finds 목걸이 by 도매처 (no link button)', (await flat('#search-result')).includes('P000004') && !(await page.locator('#search-result button').count()));
+  await rowOf(13).locator('button').click(); await page.waitForTimeout(300);
+  check('link target shown, search prefilled with order name', (await flat('#search-target')).includes('딴이름 체인') && (await page.inputValue('#search-q')).includes('딴이름'));
+  check('different name -> nothing found', (await flat('#search-result')).includes('찾는 상품이 없습니다'));
+  await page.fill('#search-q', '꽃니트'); await page.waitForTimeout(200);
+  check('target company only (가나샵 꽃니트 hidden for 다라상회)', !(await flat('#search-result')).includes('P000001'));
+  await page.fill('#search-q', '목걸이'); await page.waitForTimeout(200);
+  await page.click('#search-result button'); await page.waitForTimeout(800);
+  check('alias saved (company 다라상회, alias without (킵))', tables.product_aliases.some(a => a.company === '다라상회' && a.alias === '딴이름 체인' && a.product_id === 4), JSON.stringify(tables.product_aliases));
+  check('k3 now 출고 가능 with 이름 다름 표시', /출고 가능.*P000004.*이름 다름 · 직접 연결/.test(await rowText(13)), await rowText(13));
+  await rowOf(6).locator('button').click(); await page.waitForTimeout(300);
+  await page.fill('#search-q', '아이보리'); await page.waitForTimeout(200);
+  await page.click('#search-result button'); await page.waitForTimeout(800);
+  check('o6 linked -> (킵) added to order name', tables.orders.find(o => o.id === 'o6').product === '(킵)플라워 니트', tables.orders.find(o => o.id === 'o6').product);
+  check('o6 now 출고 가능', /출고 가능/.test(await rowText(6)));
+  check('search cleared after link', !(await page.isVisible('#search-result')) && !(await page.isVisible('#search-target')));
+  await page.screenshot({ path: path.join(__dirname, 'out', 'shot-picking.png'), fullPage: true });
 
   // ---------- 인쇄 · 엑셀 · 복사 ----------
+  await page.click('#buy-box summary');
   const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('button[onclick="printList(\'buy\')"]')]);
   await popup.waitForLoadState().catch(() => {});
-  const ptext = await popup.textContent('body');
-  check('print window has buy table', ptext.includes('주문해야 할 상품') && ptext.includes('청바지'));
+  check('print window has buy table', (await popup.textContent('body')).includes('청바지'));
   await popup.close();
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button[onclick="excelList(\'pick\')"]')]);
   const xPath = path.join(__dirname, 'out', 'pick.xlsx'); await dl.saveAs(xPath);
   const xrows = XLSX.utils.sheet_to_json(XLSX.readFile(xPath).Sheets['재고출고가능 리스트'], { header: 1 });
-  check('pick excel rows', xrows.length === 4 && xrows[0][0] === '위치', JSON.stringify(xrows));
+  check('pick excel = checked rows (4)', xrows.length === 5 && xrows[0][0] === '위치', JSON.stringify(xrows));
   await page.click('button[onclick="copyList(\'buy\')"]'); await page.waitForTimeout(300);
   const clip = await page.evaluate(() => navigator.clipboard.readText());
-  check('buy text copy grouped by 도매처', clip.includes('■ 도매A') && clip.includes('■ 도매B') && clip.includes('청바지 S x2'), clip);
-  await page.screenshot({ path: path.join(__dirname, 'out', 'shot-picking.png'), fullPage: true });
+  check('buy text copy grouped by 도매처', clip.includes('■ 도매B') && clip.includes('청바지'), clip);
 
-  // ---------- 출고확정 (o1 체크 해제 = 미출고) ----------
-  await page.locator('#pick-list tr', { hasText: '받는1' }).locator('.pick-check').uncheck();
-  check('button shows 2건', (await page.textContent('#pick-btn')).includes('2건'));
+  // ---------- 출고확정: 체크한 줄만 빠짐 ----------
+  await rowOf(1).locator('.pick-check').uncheck();
+  check('button shows 3건', (await page.textContent('#pick-btn')).includes('3건'));
+  const before = { a2: invOf(2).qty_a, a1: invOf(1).qty_a, a4: invOf(4).qty_a };
   await page.click('#pick-btn'); await page.waitForTimeout(1200);
-  check('picked o3 + o6, o1 stays', tables.order_stock_picks.map(p => p.order_id).sort().join() === 'o3,o6', JSON.stringify(tables.order_stock_picks));
-  check('stock deducted: 아이보리 5 -> 2, 검정 unchanged 1', invOf(2).qty_a === 2 && invOf(1).qty_a === 1);
-  pick = await flat('#pick-list');
-  check('after reload: o1 still pickable, picked ones gone', pick.includes('받는1') && !pick.includes('받는3'), pick);
-  check('picked section lists 2', (await page.textContent('#picked-count')).includes('2건'));
-
-  // 되돌리기
+  check('picked o3, o6, k3 only', tables.order_stock_picks.map(p => p.order_id).sort().join() === 'k3,o3,o6', JSON.stringify(tables.order_stock_picks));
+  check('stock deducted only for checked (아이보리 -3, 목걸이 -1, 검정 그대로)', invOf(2).qty_a === before.a2 - 3 && invOf(4).qty_a === before.a4 - 1 && invOf(1).qty_a === before.a1);
+  check('unchecked o1 stays, name unchanged', /출고 가능/.test(await rowText(1)) && tables.orders.find(o => o.id === 'o1').product === '플라워 니트 검정');
+  check('picked section lists 3', (await page.textContent('#picked-count')).includes('3건'));
   await page.click('#picked-box summary');
   await page.locator('#picked-list tr', { hasText: '받는3' }).locator('button').click(); await page.waitForTimeout(1200);
-  check('unpick o3 -> stock back to 4', invOf(2).qty_a === 4 && !tables.order_stock_picks.some(p => p.order_id === 'o3'));
-  const ow = requests.filter(r => r.path === '/rest/v1/orders' && r.method !== 'GET');
-  check('orders: only (킵) added to picked product names', ow.length > 0 && ow.every(r => r.method === 'PATCH'), JSON.stringify(ow.map(r => r.method)));
-  check('picked orders now start with (킵), not doubled', tables.orders.filter(o => tables.order_stock_picks.some(p => p.order_id === o.id)).every(o => /^\(킵\)/.test(o.product) && !/^\(킵\)\(킵\)/.test(o.product)), tables.orders.map(o => o.product).join(' | '));
+  check('unpick o3 -> stock back', invOf(2).qty_a === before.a2 - 1 && !tables.order_stock_picks.some(p => p.order_id === 'o3'));
+
+  // ---------- 관리자 엑셀 '킵출고리스트'에 재고 상품 · 이름 다름 표시 ----------
+  await page.goto(INDEX); await page.waitForTimeout(1500);
+  await page.evaluate(() => { adminQuery.status = 'ALL'; adminFrom = ''; adminTo = ''; });
+  const dlP = page.waitForEvent('download', { timeout: 15000 }); page.evaluate(() => downloadMasterExcel()).catch(e => console.log('EVAL', e.message));
+  const mdl = await dlP.catch(e => { console.log('DIALOGS', dialogs.slice(-3)); throw e; });
+  const mPath = path.join(__dirname, 'out', 'master.xlsx'); await mdl.saveAs(mPath);
+  const kws = XLSX.readFile(mPath).Sheets['킵출고리스트'];
+  const krows = kws ? XLSX.utils.sheet_to_json(kws, { header: 1, defval: '' }) : [];
+  const kh = krows[0] || [];
+  const kr = name => krows.find(r => r.includes(name)) || [];
+  check('킵출고리스트 has 재고 columns', kh.includes('확인') && kh.includes('재고 상품코드') && kh.includes('재고 위치'), JSON.stringify(kh));
+  check('k3: 재고 P000004 + 이름 다름 표시', kr('(킵)딴이름 체인').includes('P000004') && kr('(킵)딴이름 체인').some(v => String(v).includes('이름 다름')), JSON.stringify(kr('(킵)딴이름 체인')));
+  check('k2: 재고 못 찾음', kr('(킵)없는상품').some(v => String(v).includes('재고 못 찾음')));
+  check('k1: 재고 상품 P000001 (이름 같음 → 확인 칸 비움)', kr('(킵)플라워 니트 검정').includes('P000001') && kr('(킵)플라워 니트 검정')[kh.indexOf('확인')] === '');
 
   // ---------- 셀러는 못 씀 ----------
   await page.goto(INDEX); await page.waitForTimeout(800);
