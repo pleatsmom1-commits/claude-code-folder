@@ -66,6 +66,11 @@ function whoFrom(headers) {
 function applyFilters(rows, url) {
   for (const [k, v] of url.searchParams) {
     if (['select', 'order', 'offset', 'limit', 'columns', 'on_conflict'].includes(k)) continue;
+    if (k === 'or') {   // or=(product.like.*킵*,wholesale_company.like.*킵건*)
+      const conds = decodeURIComponent(v).slice(1, -1).split(',').map(c => { const [col, op, ...rest] = c.split('.'); return { col, op, pat: rest.join('.') }; });
+      rows = rows.filter(r => conds.some(c => c.op === 'like' && new RegExp('^' + c.pat.split('*').map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(String(r[c.col] ?? ''))));
+      continue;
+    }
     if (v.startsWith('eq.')) rows = rows.filter(r => String(r[k]) === decodeURIComponent(v.slice(3)));
     else if (v === 'is.null') rows = rows.filter(r => r[k] == null);
     else if (v.startsWith('gte.')) rows = rows.filter(r => String(r[k]) >= v.slice(4));
@@ -240,6 +245,40 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   const ow = requests.filter(r => r.path === '/rest/v1/orders' && r.method !== 'GET');
   check('orders: only (킵) added to picked product names', ow.length > 0 && ow.every(r => r.method === 'PATCH'), JSON.stringify(ow.map(r => r.method)));
   check('picked orders now start with (킵), not doubled', tables.orders.filter(o => tables.order_stock_picks.some(p => p.order_id === o.id)).every(o => /^\(킵\)/.test(o.product) && !/^\(킵\)\(킵\)/.test(o.product)), tables.orders.map(o => o.product).join(' | '));
+
+  // ---------- (킵) 주문 점검 (2026-12-03) ----------
+  check('no (킵) orders yet -> keep box hidden', !(await page.isVisible('#keep-box')));
+  tables.inventory.push({ product_id: 4, company: '다라상회', qty_a: 3, qty_b: 0, qty_defect: 0, location: 'B-2' });
+  tables.orders.push(
+    O('k1', 11, '가나샵', '(킵)플라워 니트 검정', 1, ago(1)),                                          // 재고 1개를 o1 이 먼저 씀
+    O('k2', 12, '가나샵', '(킵)없는상품', 1, ago(1)),                                                  // 상품 못 찾음
+    O('k3', 13, '다라상회', '(킵)목걸이', 2, ago(1), { ship_status: '출고완료', tracking_no: '111' }),   // 송장 먼저 → 재고 안 빠짐
+    O('k4', 14, '다라상회', '목걸이', 1, ago(1), { order_type: 'general', wholesale_company: '킵건' }),  // 일반 택배 + 도매처 '킵건'
+    O('k5', 15, '다라상회', '(킵)목걸이', 5, ago(1), { ship_status: '출고완료' }),                       // 재고 모자라 차감 불가
+    O('k6', 16, '다라상회', '목걸이', 1, ago(1), { ship_status: '출고완료' }),                            // (킵) 없음 → 점검 안 함
+  );
+  await page.click('button[onclick="loadOrders()"]'); await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(__dirname, 'out', `shot-keep-${process.env.SHOT || 'after'}.png`), fullPage: true });
+  check('keep box visible with 5 rows', (await page.isVisible('#keep-box')) && (await page.textContent('#keep-count')).includes('5건'), await page.textContent('#keep-count'));
+  const kl = await flat('#keep-list');
+  check('k1 reason: earlier order used stock', /11-1.*먼저 들어온 주문이 다 씀/.test(kl), kl);
+  check('k2 reason: not found', /12-1.*못 찾음/.test(kl));
+  check('k3 reason: 출고완료, stock not deducted', /13-1.*출고완료.*재고는 아직 안 빠짐/.test(kl));
+  check('k4 reason: 일반 택배', /14-1.*일반·당일 택배 주문/.test(kl));
+  check('k5 not enough stock -> no checkbox', /15-1.*차감 불가/.test(kl) && !(await page.locator('#keep-list tr', { hasText: '15-1' }).locator('.keep-check').count()));
+  check('k6 (no 킵) not listed', !kl.includes('16-1'));
+  check('stats show (킵) 점검', (await flat('#stats')).includes('5 (킵) 점검 필요'));
+  await page.screenshot({ path: path.join(__dirname, 'out', 'shot-keep-check.png'), fullPage: true });
+  check('deduct button disabled until checked', await page.isDisabled('#keep-btn'));
+  await page.locator('#keep-list tr', { hasText: '13-1' }).locator('.keep-check').check();
+  await page.locator('#keep-list tr', { hasText: '14-1' }).locator('.keep-check').check();
+  check('button shows 2건', (await page.textContent('#keep-btn')).includes('2건'));
+  const shipBefore = tables.orders.find(o => o.id === 'k3').ship_status;
+  await page.click('#keep-btn'); await page.waitForTimeout(1200);
+  check('목걸이 stock 3 -> 0, k3+k4 picked', invOf(4).qty_a === 0 && ['k3', 'k4'].every(id => tables.order_stock_picks.some(p => p.order_id === id)));
+  check('ship_status unchanged', tables.orders.find(o => o.id === 'k3').ship_status === shipBefore);
+  const kl2 = await flat('#keep-list');
+  check('deducted rows gone from keep box, show in picked list', !kl2.includes('13-1') && !kl2.includes('14-1') && (await flat('#picked-list')).includes('13-1'), kl2);
 
   // ---------- 셀러는 못 씀 ----------
   await page.goto(INDEX); await page.waitForTimeout(800);
