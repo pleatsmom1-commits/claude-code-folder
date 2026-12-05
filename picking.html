@@ -11,6 +11,8 @@
 <script src="config.js"></script>
 <script src="company-unify.js"></script>
 <script src="color-words.js"></script>
+<script src="keep-match.js"></script>
+<script src="picking-demo.js"></script>
 <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
 </style>
@@ -32,73 +34,57 @@
     <div id="state" class="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">불러오는 중입니다...</div>
 
     <div id="app" class="hidden space-y-4">
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <!-- 2026-12-05 한 장으로 단순하게: 오늘 재고에서 나갈 주문 한 표 + 상태 하나 + 버튼 하나 -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
             <div class="flex flex-wrap items-end gap-3">
                 <div>
-                    <h2 class="font-bold text-slate-900">풀필먼트 주문 불러오기</h2>
-                    <p class="text-xs text-slate-500 mt-0.5">접수일 기간의 <b>미출고</b> 풀필먼트 주문을 <b>먼저 들어온 순서</b>대로 상품화 재고에 맞춰 봅니다. 불량·미상품화 재고는 출고 계산에서 뺍니다.</p>
+                    <h2 class="text-lg font-black text-slate-900">재고에서 나갈 주문</h2>
+                    <p class="text-sm text-slate-600 mt-1"><b class="text-emerald-700">① 표대로 상품 챙기기</b> → <b class="text-emerald-700">② 챙긴 줄만 체크</b> → <b class="text-emerald-700">③ [출고확정]</b> 누르면 재고에서 빠집니다.</p>
+                    <p class="text-xs text-slate-500 mt-1">재고는 <b>관리자가 체크하고 [출고확정]을 누른 줄만</b> 빠집니다 (저절로 빠지지 않음). 재고를 못 찾은 (킵) 주문은 <b>🔍 재고 검색해서 연결</b>을 누르세요.</p>
                 </div>
                 <label class="text-xs space-y-1 ml-auto"><span class="font-bold text-slate-600 block">접수일 부터</span><input type="date" id="f-from" class="px-2 py-1.5 border rounded-lg"></label>
                 <label class="text-xs space-y-1"><span class="font-bold text-slate-600 block">까지</span><input type="date" id="f-to" class="px-2 py-1.5 border rounded-lg"></label>
                 <button onclick="loadOrders()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow">불러오기</button>
             </div>
-            <div id="stats" class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center"></div>
-        </div>
-
-        <!-- 확인 필요: 상품을 못 찾은 / 후보가 여러 개인 주문 -->
-        <div id="check-box" class="hidden bg-white rounded-xl shadow-sm border border-rose-200 p-5 space-y-3">
-            <div>
-                <h2 class="font-bold text-rose-700">상품 확인이 필요한 주문 <span id="check-count"></span></h2>
-                <p class="text-xs text-slate-500 mt-0.5">주문 상품명으로 상품관리의 상품을 찾지 못했거나 여러 개가 맞습니다. 맞는 상품을 고르면 <b>다음부터 같은 상품명은 자동으로</b> 찾습니다.
-                    상품관리에 없는 상품은 <a href="/products" target="_blank" class="text-indigo-600 font-bold">상품관리</a>에서 먼저 등록해주세요. (못 찾은 주문은 '주문해야 할 상품'에 들어갑니다)</p>
-            </div>
-            <div class="overflow-auto border border-slate-200 rounded-lg">
-                <table class="w-full text-left text-xs">
-                    <thead class="bg-slate-50 text-slate-500"><tr><th class="p-2">주문</th><th class="p-2">거래처</th><th class="p-2">주문 상품명</th><th class="p-2">도매처 · 도매상품명</th><th class="p-2 text-right">수량</th><th class="p-2">맞는 상품 고르기</th></tr></thead>
-                    <tbody id="check-list" class="divide-y divide-slate-100"></tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- 재고출고가능 리스트 -->
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
-            <div class="flex justify-between items-start flex-wrap gap-3">
-                <div>
-                    <h2 class="font-bold text-emerald-700">재고출고가능 리스트 <span id="pick-count"></span></h2>
-                    <p class="text-xs text-slate-500 mt-0.5">재고에서 바로 나갈 수 있는 주문입니다(위치순). 실제로 챙긴 줄만 체크하고 <b>[출고확정]</b>을 누르면 그만큼 상품화 재고가 빠집니다. 체크를 뺀 줄은 <b>미출고</b>로 남고 재고도 그대로입니다.</p>
+            <!-- 재고 검색: 상품관리 이름과 다른 이름으로 들어온 재고도 찾아서 주문에 바로 연결 (2026-12-05) -->
+            <div id="search-box" class="bg-indigo-50 border border-indigo-200 rounded-lg p-3 space-y-2">
+                <div id="search-target" class="hidden"></div>
+                <div class="flex items-center gap-2">
+                    <span class="font-bold text-indigo-800 text-sm whitespace-nowrap">🔍 재고 검색</span>
+                    <input id="search-q" oninput="renderSearch()" placeholder="도매처 · 도매상품명 · 쇼핑몰상품명 · 상품코드 · 컬러 (띄어쓰기로 여러 단어)" class="flex-1 px-3 py-2 border border-indigo-200 rounded-lg text-sm bg-white">
+                    <button onclick="clearSearch()" class="px-3 py-2 text-xs font-bold text-slate-500 hover:bg-white rounded-lg">지우기</button>
                 </div>
-                <div class="flex gap-2 flex-wrap">
-                    <button onclick="printList('pick')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">인쇄</button>
-                    <button onclick="excelList('pick')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">엑셀</button>
-                    <button onclick="copyList('pick')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">텍스트 복사</button>
-                    <button id="pick-btn" onclick="confirmPick()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-xs rounded-lg shadow">출고확정</button>
+                <div id="search-result" class="hidden overflow-auto max-h-[40vh] border border-indigo-100 rounded-lg bg-white"></div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <div id="filters" class="flex flex-wrap gap-2"></div>
+                <div class="ml-auto flex gap-2 flex-wrap">
+                    <button onclick="printList('pick')" class="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">인쇄</button>
+                    <button onclick="excelList('pick')" class="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">엑셀</button>
+                    <button onclick="copyList('pick')" class="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">텍스트 복사</button>
+                    <button id="pick-btn" onclick="confirmPick()" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-black text-sm rounded-lg shadow">출고확정</button>
                 </div>
             </div>
-            <div class="overflow-auto max-h-[60vh] border border-slate-200 rounded-lg">
-                <table class="w-full text-left text-xs">
-                    <thead class="bg-slate-800 text-slate-200 font-bold sticky top-0">
-                        <tr><th class="p-2"><input type="checkbox" id="pick-all" checked onchange="document.querySelectorAll('.pick-check').forEach(c => { c.checked = this.checked; }); updatePickBtn()"></th>
-                            <th class="p-2">위치</th><th class="p-2">상품코드</th><th class="p-2">거래처</th><th class="p-2">주문 상품명</th><th class="p-2">도매처</th><th class="p-2">도매상품명</th><th class="p-2">컬러</th><th class="p-2">사이즈</th><th class="p-2 text-right">수량</th><th class="p-2">주문 · 받는분</th></tr>
+            <div class="overflow-auto max-h-[65vh] border border-slate-200 rounded-lg">
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-slate-800 text-slate-100 font-bold sticky top-0 text-xs">
+                        <tr><th class="p-2 w-8"><input type="checkbox" id="pick-all" checked onchange="document.querySelectorAll('.pick-check').forEach(c => { c.checked = this.checked; }); updatePickBtn()"></th>
+                            <th class="p-2">상태</th><th class="p-2">위치</th><th class="p-2">거래처</th><th class="p-2">주문 상품명</th><th class="p-2">재고 상품</th><th class="p-2 text-right">수량</th><th class="p-2 text-right">재고</th><th class="p-2">주문 · 받는분</th></tr>
                     </thead>
                     <tbody id="pick-list" class="divide-y divide-slate-100"></tbody>
                 </table>
             </div>
         </div>
 
-        <!-- 주문해야 할 상품 -->
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
-            <div class="flex justify-between items-start flex-wrap gap-3">
-                <div>
-                    <h2 class="font-bold text-amber-700">주문해야 할 상품 <span id="buy-count"></span></h2>
-                    <p class="text-xs text-slate-500 mt-0.5">재고가 없거나 모자라는 주문을 상품마다 모았습니다(도매처순). 먼저 들어온 주문부터 재고를 배정한 뒤 남은 수량입니다.</p>
-                </div>
-                <div class="flex gap-2 flex-wrap">
-                    <button onclick="printList('buy')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">인쇄</button>
-                    <button onclick="excelList('buy')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">엑셀</button>
-                    <button onclick="copyList('buy')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">텍스트 복사</button>
-                </div>
+        <!-- 주문해야 할 상품 (접어 둠) -->
+        <details id="buy-box" class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+            <summary class="font-bold text-amber-700 cursor-pointer">주문해야 할 상품 <span id="buy-count"></span> <span class="text-xs font-normal text-slate-500">· 재고가 없거나 모자라 사입해야 하는 수량 (도매처순)</span></summary>
+            <div class="flex gap-2 flex-wrap justify-end mt-3">
+                <button onclick="printList('buy')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">인쇄</button>
+                <button onclick="excelList('buy')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">엑셀</button>
+                <button onclick="copyList('buy')" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-lg">텍스트 복사</button>
             </div>
-            <div class="overflow-auto max-h-[60vh] border border-slate-200 rounded-lg">
+            <div class="overflow-auto max-h-[60vh] border border-slate-200 rounded-lg mt-2">
                 <table class="w-full text-left text-xs">
                     <thead class="bg-slate-800 text-slate-200 font-bold sticky top-0">
                         <tr><th class="p-2">도매처</th><th class="p-2">도매상품명</th><th class="p-2">컬러</th><th class="p-2">사이즈</th><th class="p-2">플랫폼 상품명</th><th class="p-2">거래처</th>
@@ -107,11 +93,11 @@
                     <tbody id="buy-list" class="divide-y divide-slate-100"></tbody>
                 </table>
             </div>
-        </div>
+        </details>
 
-        <!-- 이미 출고확정한 주문 -->
+        <!-- 이미 출고확정한 주문 (접어 둠) -->
         <details id="picked-box" class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
-            <summary class="font-bold text-slate-700 cursor-pointer">이미 출고확정한 주문 <span id="picked-count"></span></summary>
+            <summary class="font-bold text-slate-700 cursor-pointer">이미 출고확정한 주문 <span id="picked-count"></span> <span class="text-xs font-normal text-slate-500">· 잘못 눌렀으면 [되돌리기]</span></summary>
             <div class="overflow-auto max-h-[50vh] border border-slate-200 rounded-lg mt-3">
                 <table class="w-full text-left text-xs">
                     <thead class="bg-slate-50 text-slate-500"><tr><th class="p-2">확정 시각</th><th class="p-2">상품코드</th><th class="p-2">거래처</th><th class="p-2">주문 상품명</th><th class="p-2 text-right">수량</th><th class="p-2">주문 · 받는분</th><th class="p-2"></th></tr></thead>
@@ -126,7 +112,7 @@
     // 관리자 전용. 주문은 읽기만 하고(출고 상태는 바꾸지 않음), 재고는 DB 함수 inventory_pick / inventory_unpick 으로만 바뀝니다.
     let client = null;
     let products = [], byId = new Map(), inv = new Map(), aliases = new Map(), orders = [], picks = new Map();
-    let result = { pick: [], buy: [], check: [], picked: [] };
+    let result = { pick: [], buy: [], check: [], picked: [], keep: [], rows: [] };
     const embed = new URLSearchParams(location.search).has('embed');
 
     function esc(v) {
@@ -164,6 +150,15 @@
         if (embed) document.getElementById('page-header').classList.add('hidden');
         // 관리자 화면 안에 넣어 볼 때는 재고관리 탭처럼 가로 폭을 꽉 채움
         if (embed) document.querySelectorAll('.max-w-7xl').forEach(el => el.classList.remove('max-w-7xl'));
+        // 연습 화면(/picking?demo=1): 실제 DB 대신 가짜 자료 (실제 데이터 안 바뀜)
+        if (PICKING_DEMO.on) {
+            client = PICKING_DEMO.client();
+            PICKING_DEMO.mountBar(() => loadOrders());
+            document.getElementById('f-from').value = ymd(new Date(Date.now() - 86400000));
+            document.getElementById('f-to').value = ymd(new Date());
+            await loadOrders();
+            return;
+        }
         if (!window.supabase) { showState('화면을 불러오지 못했습니다. 새로고침해주세요.'); return; }
         client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
         const { data: { session } } = await client.auth.getSession();
@@ -215,52 +210,10 @@
     //   1) 관리자가 짝지어 둔 이름  2) 상품코드  3) 쇼핑몰상품명이 똑같음  4) 도매처·도매상품명  5) 쇼핑몰상품명이 들어 있음
     //   여러 개면 주문 상품명에 들어 있는 컬러·사이즈로 좁힙니다.
     // -----------------------------------------------------------------
-    function matchOrder(o) {
-        const company = norm(COMPANY_UNIFY.main(o.seller_company));
-        // (합)·(킵) 표시는 빼고 비교 (상품명 앞에 (킵)이 붙어도 같은 상품으로 찾음)
-        const text = norm(String(o.product || '').replace(/\((합|킵)\)/g, ''));
-        const alias = aliases.get(company + '|' + norm(o.product)) || aliases.get(company + '|' + text);
-        if (alias && byId.has(alias.product_id)) return { product: byId.get(alias.product_id), how: '지정' };
-        const mine = products.filter(p => norm(p.company) === company);
-        const code = (String(o.product || '').toUpperCase().match(/P\d{6}/) || [])[0];
-        if (code) { const p = mine.find(x => x.code === code); if (p) return { product: p, how: '상품코드' }; }
-        // 주문에 적힌 컬러·사이즈와 다른 상품은 빼기 (2026-11-30: 상품이 하나뿐이면 블랙/XL 주문도 '블랙 L' 로 잡히던 문제)
-        //  사이즈는 글자 통째로 비교 ('XL' 안의 'L' 로 잡히지 않게). 주문에 옵션 글자가 없으면 확인하지 않음
-        const sizeKey = v => { const t = norm(v).replace(/사이즈$/, ''); return /^(free|f|프리|원|one)$/.test(t) ? 'free' : t; };
-        const SIZE_RE = SIZE_WORD_RE;   // color-words.js
-        const raw = String(o.product || '').replace(/\((합|킵)\)/g, '');
-        const hasOpt = /[\/,]/.test(raw.replace(/\/\s*\d+\s*개\s*$/, ''));
-        const tokens = raw.split(/[\s\/,:：()\[\]|]+/).map(sizeKey).filter(Boolean);
-        const sizes = tokens.filter(t => SIZE_RE.test(t));
-        const variantOk = x => { if (!hasOpt) return true; const p = productCS(x); return (!p.color || colorIn(p.color, raw)) && (!p.size || !sizes.length || tokens.includes(sizeKey(p.size))); };
-        const nameText = nameKey(raw);
-        const narrow = list => {
-            list = list.filter(variantOk);
-            if (list.length <= 1) return list;
-            // 컬러가 주문 상품명에 들어 있는 것만 → 그다음 사이즈 (주문서에 사이즈가 없으면 컬러만으로)
-            for (const f of ['color', 'size']) {
-                const hit = list.filter(x => { const v = productCS(x)[f]; return v && (f === 'size' ? tokens.includes(sizeKey(v)) : colorIn(v, raw)); });
-                if (hit.length) list = hit;
-            }
-            return list;
-        };
-        // 상품명 앞부분끼리: 상품명 칸에 '상품 / 컬러 / 사이즈 / 1개' 를 통째로 적은 재고, 쇼핑몰상품명 없이 도매상품명만 적은 재고도 찾음 (2026-12-01)
-        const baseText = nameKey(baseName(raw)), bkey = v => nameKey(baseName(v));
-        const steps = [
-            mine.filter(p => (p.mall_names || []).some(n => nameKey(n.name) === nameText)),   // 세트·SET·셋은 같은 말로 (color-words.js)
-            mine.filter(p => (p.mall_names || []).some(n => bkey(n.name) === baseText)),
-            mine.filter(p => bkey(p.wholesale_product) === baseText),
-            o.wholesale_product ? mine.filter(p => bkey(p.wholesale_product) === bkey(o.wholesale_product)
-                && (!o.wholesale_company || norm(p.wholesale_company) === norm(o.wholesale_company))) : [],
-            mine.filter(p => (p.mall_names || []).some(n => nameKey(n.name) && (nameText.includes(nameKey(n.name)) || nameKey(n.name).includes(nameText)))),
-        ];
-        for (const s of steps) {
-            const list = narrow(s);
-            if (list.length === 1) return { product: list[0], how: '자동' };
-            if (list.length > 1) return { candidates: list };
-        }
-        return { candidates: [] };
-    }
+    function matchOrder(o) { return keepMatchOrder(o, { products, byId, aliases }); }
+
+    // 셀러가 (킵)으로 적은 주문 (도매거래처 칸에 '킵건'이라고 적은 것도 같음 · hap-keep.js 와 같은 기준)
+    function isKeep(o) { return /\(킵\)/.test(o.product || '') || /킵건/.test(o.wholesale_company || ''); }
 
     function compute() {
         const avail = new Map([...inv.values()].map(r => [r.product_id, r.qty_a]));
@@ -271,17 +224,21 @@
             s.ordered += o.qty || 1; s.need += need; s.companies.add(o.seller_company); s.orders.push(orderNo(o));
             short.set(key, s);
         };
+        const keep = [];   // (킵) 주문인데 재고에서 못 나가는 줄
         for (const o of orders) {
             const qty = Math.max(1, o.qty || 1);
             if (picks.has(o.id)) { picked.push({ o, pick: picks.get(o.id), product: byId.get(picks.get(o.id).product_id) }); continue; }
             const m = matchOrder(o);
             if (!m.product) {
-                check.push({ o, candidates: m.candidates });
-                if (!m.candidates.length) {
-                    addShort('order|' + norm(o.seller_company) + '|' + norm(o.product) + '|' + norm(o.wholesale_product), {
-                        wholesale_company: o.wholesale_company || '', wholesale_product: o.wholesale_product || '', color: '', size: '', mall: o.product,
-                    }, o, qty, 0, '상품관리에서 못 찾음');
+                // (킵) 주문이거나, 비슷한 재고 상품 중 재고가 있는 게 있으면 '재고 못 찾음'으로 보여주고 검색해서 연결
+                if (isKeep(o) || m.candidates.some(c => (inv.get(c.id)?.qty_a || 0) > 0)) {
+                    keep.push({ o, product: null, qty, candidates: m.candidates, state: 'find',
+                        why: m.candidates.length ? `비슷한 재고 ${m.candidates.length}개 · 어느 것인지 골라주세요` : '주문 상품명으로 재고를 못 찾음' });
                 }
+                check.push({ o, candidates: m.candidates });
+                addShort('order|' + norm(o.seller_company) + '|' + norm(o.product) + '|' + norm(o.wholesale_product), {
+                    wholesale_company: o.wholesale_company || '', wholesale_product: o.wholesale_product || '', color: '', size: '', mall: o.product,
+                }, o, qty, 0, '재고에서 못 찾음');
                 continue;
             }
             const p = m.product;
@@ -293,6 +250,9 @@
                 // 먼저 들어온 주문이 남은 재고를 잡고, 모자란 만큼 주문합니다.
                 avail.set(p.id, 0);
                 const r = inv.get(p.id);
+                const stock0 = r ? r.qty_a : 0;
+                if (isKeep(o)) keep.push({ o, product: p, qty, how: m.how, state: 'none',
+                    why: !stock0 ? '재고 0개' + (r && r.qty_b ? ` (미상품화 ${r.qty_b}개)` : '') : left <= 0 ? `재고 ${stock0}개를 먼저 들어온 주문이 씀` : `재고 모자람 (남은 ${left}개)` });
                 const notes = [];
                 if (left > 0) notes.push(`재고 ${left}개는 이 주문에 배정`);
                 if (r && r.qty_b) notes.push(`미상품화 ${r.qty_b}개 있음 (라벨 작업하면 출고 가능)`);
@@ -306,38 +266,53 @@
             || x.product.code.localeCompare(y.product.code));
         const buy = [...short.values()].map(s => ({ ...s, companies: [...s.companies].join(', ') }))
             .sort((x, y) => String(x.wholesale_company || '힣').localeCompare(String(y.wholesale_company || '힣'), 'ko') || String(x.wholesale_product).localeCompare(String(y.wholesale_product), 'ko'));
-        result = { pick, buy, check, picked };
+        // 한 표로: 출고 가능 → 재고 못 찾음 → 재고 없음
+        const rows = [
+            ...pick.map(x => ({ ...x, state: 'ok' })),
+            ...keep.filter(x => x.state === 'find'),
+            ...keep.filter(x => x.state === 'none'),
+        ];
+        result = { pick, buy, check, picked, keep, rows };
     }
 
+    const STATE = {
+        ok:   { label: '출고 가능', cls: 'bg-emerald-100 text-emerald-800' },
+        find: { label: '재고 못 찾음', cls: 'bg-rose-100 text-rose-700' },
+        none: { label: '재고 없음', cls: 'bg-slate-200 text-slate-600' },
+    };
+    let filter = 'all';
+    function setFilter(f) { filter = f; render(); }
     function render() {
         const r = result;
-        const box = (label, value, color) => `<div class="bg-${color}-50 border border-${color}-100 rounded-lg p-2"><div class="text-lg font-black text-${color}-700">${fmt(value)}</div><div class="text-[11px] text-slate-500">${label}</div></div>`;
-        document.getElementById('stats').innerHTML = box('불러온 주문', orders.length, 'slate') + box('재고출고가능', r.pick.length, 'emerald')
-            + box('주문해야 할 상품', r.buy.length, 'amber') + box('상품 확인 필요', r.check.length, 'rose') + box('이미 출고확정', r.picked.length, 'indigo');
+        const count = k => r.rows.filter(x => x.state === k).length;
+        const chip = (k, label, n, cls) => `<button onclick="setFilter('${k}')" class="px-3 py-1.5 rounded-full text-xs font-bold border ${filter === k ? 'ring-2 ring-offset-1 ring-slate-400 ' : ''}${cls}">${label} <b>${fmt(n)}</b></button>`;
+        document.getElementById('filters').innerHTML = chip('all', '전체', r.rows.length, 'bg-white border-slate-300 text-slate-700')
+            + chip('ok', '🟢 출고 가능', count('ok'), 'bg-emerald-50 border-emerald-200 text-emerald-800')
+            + (count('find') ? chip('find', '🔴 재고 못 찾음', count('find'), 'bg-rose-50 border-rose-200 text-rose-700') : '')
+            + (count('none') ? chip('none', '⚪ 재고 없음', count('none'), 'bg-slate-50 border-slate-200 text-slate-600') : '');
 
-        document.getElementById('check-box').classList.toggle('hidden', !r.check.length);
-        document.getElementById('check-count').textContent = `(${r.check.length}건)`;
-        document.getElementById('check-list').innerHTML = r.check.map((c, idx) => {
-            const o = c.o;
-            const list = c.candidates.length ? c.candidates : products.filter(p => norm(p.company) === norm(COMPANY_UNIFY.main(o.seller_company)));
-            return `<tr><td class="p-2 whitespace-nowrap">${esc(orderNo(o))}</td><td class="p-2 whitespace-nowrap font-bold">${esc(o.seller_company)}</td><td class="p-2">${esc(o.product)}</td>
-                <td class="p-2">${esc([o.wholesale_company, o.wholesale_product].filter(Boolean).join(' · '))}</td><td class="p-2 text-right">${o.qty || 1}</td>
-                <td class="p-2"><select onchange="setAlias(${idx}, this.value)" class="px-2 py-1 border rounded max-w-[320px]">
-                    <option value="">${c.candidates.length ? `후보 ${c.candidates.length}개 중 고르기` : list.length ? '못 찾음 · 이 거래처 상품에서 고르기' : '이 거래처 상품이 상품관리에 없음'}</option>
-                    ${list.map(p => `<option value="${p.id}">${esc(p.code)} ${esc(p.wholesale_company)} ${esc(p.wholesale_product)} ${esc(p.color)} ${esc(p.size)} · ${esc(namesText(p.mall_names))}</option>`).join('')}
-                </select></td></tr>`;
-        }).join('');
-
-        document.getElementById('pick-count').textContent = `(${r.pick.length}건)`;
         document.getElementById('pick-all').checked = true;
-        document.getElementById('pick-list').innerHTML = r.pick.map((x, idx) => {
-            const p = x.product, i = inv.get(p.id);
-            return `<tr class="hover:bg-slate-50"><td class="p-2"><input type="checkbox" class="pick-check" data-idx="${idx}" checked onchange="updatePickBtn()"></td>
-                <td class="p-2 font-bold whitespace-nowrap">${esc(i?.location)}</td><td class="p-2 font-mono font-bold text-indigo-700 whitespace-nowrap">${esc(p.code)}</td>
-                <td class="p-2 whitespace-nowrap">${esc(x.o.seller_company)}</td><td class="p-2">${esc(x.o.product)}</td>
-                <td class="p-2 whitespace-nowrap">${esc(p.wholesale_company)}</td><td class="p-2">${esc(p.wholesale_product)}</td><td class="p-2 whitespace-nowrap">${esc(p.color)}</td><td class="p-2 whitespace-nowrap">${esc(p.size)}</td>
-                <td class="p-2 text-right font-bold">${x.qty}</td><td class="p-2 whitespace-nowrap">${esc(orderNo(x.o))} ${esc(x.o.recipient)}</td></tr>`;
-        }).join('') || '<tr><td colspan="11" class="p-6 text-center text-slate-400">재고에서 바로 나갈 수 있는 주문이 없습니다.</td></tr>';
+        const shown = r.rows.map((x, idx) => ({ x, idx })).filter(({ x }) => filter === 'all' || x.state === filter);
+        document.getElementById('pick-list').innerHTML = shown.map(({ x, idx }) => {
+            const p = x.product, i = p ? inv.get(p.id) : null, st = STATE[x.state];
+            const canPick = x.state === 'ok';
+            const linked = x.how === '지정';
+            const goods = p ? `<span class="font-mono font-bold text-indigo-700">${esc(p.code)}</span> ${esc([p.wholesale_product, p.color, p.size].filter(Boolean).join(' '))}`
+                + (linked ? ' <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold whitespace-nowrap">이름 다름 · 직접 연결</span>' : '') : '<span class="text-slate-400">-</span>';
+            const notes = [];
+            if (x.state === 'ok' && !isKeep(x.o)) notes.push('(킵) 없이 접수 · 출고확정 때 (킵) 붙음');
+            if (x.why) notes.push(x.why);
+            const findBtn = `<button onclick="startLink(${idx})" class="px-2 py-1 rounded-lg text-[11px] font-bold ${x.state === 'ok' ? 'text-slate-400 hover:bg-slate-100 hover:text-indigo-600' : 'mt-1 bg-indigo-600 text-white hover:bg-indigo-700'}">${x.state === 'ok' ? '다른 재고로' : '🔍 재고 검색해서 연결'}</button>`;
+            return `<tr class="${canPick ? 'hover:bg-slate-50' : 'bg-slate-50/60'}">
+                <td class="p-2">${canPick ? `<input type="checkbox" class="pick-check w-4 h-4" data-idx="${idx}" checked onchange="updatePickBtn()">` : ''}</td>
+                <td class="p-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-xs font-bold ${st.cls}">${st.label}</span>${notes.length ? `<div class="text-[11px] mt-1 text-slate-500 max-w-[220px] whitespace-normal">${esc(notes.join(' · '))}</div>` : ''}</td>
+                <td class="p-2 font-black whitespace-nowrap">${esc(i?.location || '')}</td>
+                <td class="p-2 whitespace-nowrap font-bold">${esc(x.o.seller_company)}</td><td class="p-2">${esc(x.o.product)}</td>
+                <td class="p-2">${goods}${x.state === 'ok' ? ' ' + findBtn : `<div>${findBtn}</div>`}</td><td class="p-2 text-right font-bold">${x.qty}</td><td class="p-2 text-right">${p ? fmt(i ? i.qty_a : 0) : '-'}</td>
+                <td class="p-2 whitespace-nowrap text-xs">${esc(orderNo(x.o))} ${esc(x.o.recipient)}</td></tr>`;
+        }).join('') || '<tr><td colspan="9" class="p-6 text-center text-slate-400">재고에서 나갈 주문이 없습니다.</td></tr>';
+        updatePickBtn();
+        renderSearch();
         updatePickBtn();
 
         document.getElementById('buy-count').textContent = `(${r.buy.length}개 상품 · ${fmt(r.buy.reduce((s, b) => s + b.need, 0))}개)`;
@@ -355,7 +330,7 @@
             || '<tr><td colspan="7" class="p-4 text-center text-slate-400">없습니다.</td></tr>';
     }
 
-    function checkedPicks() { return [...document.querySelectorAll('.pick-check:checked')].map(c => result.pick[Number(c.dataset.idx)]); }
+    function checkedPicks() { return [...document.querySelectorAll('.pick-check:checked')].map(c => result.rows[Number(c.dataset.idx)]); }
     function updatePickBtn() {
         const n = document.querySelectorAll('.pick-check:checked').length;
         const btn = document.getElementById('pick-btn');
@@ -363,17 +338,63 @@
         btn.disabled = !n;
     }
 
-    async function setAlias(idx, value) {
-        if (!value) return;
-        const c = result.check[idx];
-        const p = byId.get(Number(value));
-        const key = norm(COMPANY_UNIFY.main(c.o.seller_company)) + '|' + norm(c.o.product);
-        const old = aliases.get(key);
+    // ---------------- 재고 검색 · 주문에 연결 ----------------
+    let linkTarget = null;   // 연결할 주문 (result.rows 의 줄)
+    function startLink(idx) {
+        linkTarget = result.rows[idx];
+        const q = document.getElementById('search-q');
+        q.value = baseName(keepStrip(linkTarget.o.product)).replace(/\/?\s*\d+\s*개\s*$/, '');
+        renderSearch();
+        document.getElementById('search-box').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        q.focus();
+    }
+    function clearSearch() { linkTarget = null; document.getElementById('search-q').value = ''; renderSearch(); }
+    function renderSearch() {
+        const tBox = document.getElementById('search-target'), rBox = document.getElementById('search-result');
+        if (linkTarget && !result.rows.some(x => x.o.id === linkTarget.o.id)) linkTarget = null;
+        tBox.classList.toggle('hidden', !linkTarget);
+        if (linkTarget) tBox.innerHTML = `<div class="text-sm bg-white border border-indigo-300 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2">
+            <b class="text-indigo-700">연결할 주문:</b> ${esc(orderNo(linkTarget.o))} <b>${esc(linkTarget.o.seller_company)}</b> ${esc(linkTarget.o.product)}
+            <span class="text-xs text-slate-500">→ 아래에서 맞는 재고의 [이 재고로 연결]을 누르면 (킵)이 붙고 출고 가능이 됩니다</span>
+            <button onclick="clearSearch()" class="ml-auto text-xs font-bold text-slate-500 hover:underline">취소</button></div>`;
+        const words = norm(document.getElementById('search-q').value) ? document.getElementById('search-q').value.trim().split(/\s+/).map(norm).filter(Boolean) : [];
+        if (!words.length) { rBox.classList.add('hidden'); return; }
+        const company = linkTarget ? norm(COMPANY_UNIFY.main(linkTarget.o.seller_company)) : null;
+        const hits = products.filter(p => {
+            if (company && norm(p.company) !== company) return false;
+            const hay = norm([p.code, p.company, p.wholesale_company, p.wholesale_product, p.color, p.size, namesText(p.mall_names), inv.get(p.id)?.location].join(' '));
+            return words.every(w => hay.includes(w));
+        }).sort((a, b) => (inv.get(b.id)?.qty_a || 0) - (inv.get(a.id)?.qty_a || 0)).slice(0, 50);
+        rBox.classList.remove('hidden');
+        rBox.innerHTML = `<table class="w-full text-left text-xs"><thead class="bg-indigo-50 text-indigo-900 sticky top-0"><tr>
+            <th class="p-2">상품코드</th><th class="p-2">거래처</th><th class="p-2">도매처</th><th class="p-2">도매상품명</th><th class="p-2">쇼핑몰상품명</th><th class="p-2">컬러</th><th class="p-2">사이즈</th><th class="p-2">위치</th><th class="p-2 text-right">재고</th><th class="p-2"></th></tr></thead>
+            <tbody class="divide-y divide-slate-100">${hits.map(p => { const i = inv.get(p.id); return `<tr class="${(i?.qty_a || 0) > 0 ? '' : 'text-slate-400'}">
+                <td class="p-2 font-mono font-bold text-indigo-700">${esc(p.code)}</td><td class="p-2 font-bold">${esc(p.company)}</td><td class="p-2">${esc(p.wholesale_company)}</td><td class="p-2">${esc(p.wholesale_product)}</td>
+                <td class="p-2">${esc(namesText(p.mall_names))}</td><td class="p-2">${esc(p.color)}</td><td class="p-2">${esc(p.size)}</td><td class="p-2 font-bold">${esc(i?.location || '')}</td>
+                <td class="p-2 text-right font-black">${fmt(i?.qty_a || 0)}</td>
+                <td class="p-2">${linkTarget ? `<button onclick="linkStock(${p.id})" class="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold whitespace-nowrap">이 재고로 연결</button>` : ''}</td></tr>`; }).join('')
+                || `<tr><td colspan="10" class="p-4 text-center text-slate-400">${company ? '이 거래처 재고에서 ' : ''}찾는 상품이 없습니다. 다른 단어로 찾아보세요.</td></tr>`}</tbody></table>`;
+    }
+    // 주문 상품명 ↔ 재고 상품을 연결 (다음부터 같은 상품명은 자동) + 상품명 앞에 (킵)
+    async function linkStock(productId) {
+        const t = linkTarget, p = byId.get(Number(productId));
+        if (!t || !p) return;
+        const company = COMPANY_UNIFY.main(t.o.seller_company), alias = keepStrip(t.o.product);
+        const key = norm(company) + '|' + norm(alias);
+        const old = aliases.get(key) || aliases.get(norm(company) + '|' + norm(t.o.product));
         const { data, error } = old
             ? await client.from('product_aliases').update({ product_id: p.id }).eq('id', old.id).select().single()
-            : await client.from('product_aliases').insert({ company: COMPANY_UNIFY.main(c.o.seller_company), alias: c.o.product, product_id: p.id }).select().single();
-        if (error) { alert('저장하지 못했습니다.\n\n' + errorMessage(error)); return; }
-        aliases.set(key, data);
+            : await client.from('product_aliases').insert({ company, alias, product_id: p.id }).select().single();
+        if (error) { alert('연결하지 못했습니다.\n\n' + errorMessage(error)); return; }
+        aliases.set(norm(data.company) + '|' + norm(data.alias), data);
+        if (!/\(킵\)/.test(t.o.product || '')) {
+            const product = '(킵)' + (t.o.product || '');
+            const { error: ke } = await client.from('orders').update({ product }).eq('id', t.o.id);
+            if (ke) alert('재고는 연결했지만 상품명 앞에 (킵)을 붙이지 못했습니다. 주문 목록에서 직접 고쳐 주세요.\n\n' + errorMessage(ke));
+            else t.o.product = product;
+        }
+        linkTarget = null;
+        document.getElementById('search-q').value = '';
         compute();
         render();
     }
@@ -382,14 +403,15 @@
         const list = checkedPicks();
         if (!list.length) return;
         const total = list.reduce((s, x) => s + x.qty, 0);
-        if (!confirm(`체크한 ${list.length}건 (${total}개)을 출고확정합니다.\n상품화 재고에서 빠집니다. 체크하지 않은 ${result.pick.length - list.length}건은 미출고로 남습니다.`)) return;
+        const okCount = list.filter(x => x.state === 'ok').length;
+        if (!confirm(`체크한 ${list.length}건 (${total}개)을 출고확정합니다.\n상품화 재고에서 빠집니다. 체크하지 않은 줄은 그대로 남습니다.`)) return;
         const btn = document.getElementById('pick-btn');
         btn.disabled = true;
         const items = list.map(x => ({ order_id: x.o.id, product_id: x.product.id, qty: x.qty, note: `${orderNo(x.o)} ${x.o.recipient || ''}`.trim() }));
         const { data, error } = await client.rpc('inventory_pick', { p_items: items });
         if (error) { alert('출고확정하지 못했습니다. (아무것도 빠지지 않았습니다)\n\n' + errorMessage(error)); btn.disabled = false; return; }
         // 재고에서 나간 주문인데 상품명에 (킵)이 없으면 붙여 둡니다 (물류팀 엑셀 '킵출고리스트'에 잡히도록)
-        const noKeep = list.filter(x => !/킵/.test(x.o.product || ''));
+        const noKeep = list.filter(x => x.state === 'ok' && !/킵/.test(x.o.product || ''));
         let keepFail = 0;
         for (const x of noKeep) {
             const { error: ke } = await client.from('orders').update({ product: '(킵)' + (x.o.product || '') }).eq('id', x.o.id);
@@ -412,7 +434,7 @@
     // -----------------------------------------------------------------
     function table(kind) {
         if (kind === 'pick') {
-            const rows = checkedPicks().length ? checkedPicks() : result.pick;
+            const rows = checkedPicks().length ? checkedPicks() : result.rows.filter(x => x.state === 'ok');
             return { title: '재고출고가능 리스트', header: ['위치', '상품코드', '거래처', '주문 상품명', '도매처', '도매상품명', '컬러', '사이즈', '수량', '주문', '받는분'],
                 rows: rows.map(x => [inv.get(x.product.id)?.location || '', x.product.code, x.o.seller_company, x.o.product, x.product.wholesale_company, x.product.wholesale_product, x.product.color, x.product.size, x.qty, orderNo(x.o), x.o.recipient || '']) };
         }
@@ -446,7 +468,7 @@
     async function copyList(kind) {
         let text;
         if (kind === 'pick') {
-            const rows = checkedPicks().length ? checkedPicks() : result.pick;
+            const rows = checkedPicks().length ? checkedPicks() : result.rows.filter(x => x.state === 'ok');
             text = `[재고출고가능 ${rows.length}건] ${stamp()}\n` + rows.map(x =>
                 `${inv.get(x.product.id)?.location || '-'} | ${x.product.code} | ${x.product.wholesale_company} ${x.product.wholesale_product} ${x.product.color} ${x.product.size}`.replace(/\s+/g, ' ').trim()
                 + ` x${x.qty} | ${x.o.seller_company} ${orderNo(x.o)} ${x.o.recipient || ''}`.trimEnd()).join('\n');
@@ -456,7 +478,7 @@
             text = `[주문해야 할 상품] ${stamp()}\n` + [...groups.entries()].map(([k, list]) => `\n■ ${k}\n` + list.map(b =>
                 `- ${[b.wholesale_product || b.mall, b.color, b.size].filter(Boolean).join(' ')} x${b.need}` + ` (${b.companies})` + (b.note ? ` ※${b.note}` : '')).join('\n')).join('\n');
         }
-        if (!(kind === 'pick' ? result.pick.length : result.buy.length)) { alert('복사할 줄이 없습니다.'); return; }
+        if (!(kind === 'pick' ? result.rows.some(x => x.state === 'ok') : result.buy.length)) { alert('복사할 줄이 없습니다.'); return; }
         try { await navigator.clipboard.writeText(text); alert('복사했습니다. 카톡 등에 붙여넣으세요.'); }
         catch { prompt('아래 내용을 복사하세요 (Ctrl+C)', text); }
     }

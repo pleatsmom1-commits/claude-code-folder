@@ -7845,7 +7845,7 @@
         // 관리자: 현재 필터 기준 접수건 엑셀 (8개 시트)
         //  1 풀필먼트 접수건(풀필) / 2 일반택배 접수건(일반) / 3 당일택배 접수건(당택)  ← 원본 양식 그대로
         //  4 밤낮딜리버리 창고로 보관요청건(킵) / 5 셀러별 접수유형 / 6 풀필도소매명 / 7 킵출고리스트 / 8 밤낮전달메세지리스트
-        function buildAdminWorkbookSheets(list, baseFormXml) {
+        function buildAdminWorkbookSheets(list, baseFormXml, keepCtx) {
             const groups = getOrderGroups();
             const fulfill = list.filter(o => orderTypeOf(o) === 'fulfillment');
             const post = list.filter(o => orderTypeOf(o) === 'store_post');
@@ -7949,7 +7949,8 @@
                 { name: '셀러별 접수유형', xml: buildTableSheetXml(['셀러 가입상호', '접수유형', '풀필 상품수', '일반 상품수', '당택 상품수', '킵 요청수'], typeRows, [16, 30, 12, 12, 12, 10]) },
                 { name: '풀필도소매명', xml: buildTableSheetXml(retailHeaders, fulfill.map(retailRow), retailWidths) },
                 { name: '풀필도소매명(업체별)', xml: buildGroupedRetailSheetXml(fulfill) },
-                { name: '킵출고리스트', xml: buildTableSheetXml([...retailHeaders, '밤낮딜리버리 전달메세지'], keepShip.map(o => [...retailRow(o), o.bamnat_memo || '']), [...retailWidths, 40]) },
+                { name: '킵출고리스트', xml: buildTableSheetXml([...retailHeaders, '밤낮딜리버리 전달메세지', ...(keepCtx ? KEEP_STOCK_HEADERS : [])],
+                    keepShip.map(o => [...retailRow(o), o.bamnat_memo || '', ...(keepCtx ? keepStockCols(o, keepCtx) : [])]), [...retailWidths, 40, ...(keepCtx ? KEEP_STOCK_WIDTHS : [])]) },
                 { name: '밤낮전달메세지리스트', xml: buildTableSheetXml([...retailHeaders, '밤낮딜리버리 전달메세지'], withMemo.map(o => [...retailRow(o), o.bamnat_memo || '']), [...retailWidths, 40]) }
             ];
         }
@@ -7968,6 +7969,16 @@
             renderExcelNoOrderBtn();
         }
         document.addEventListener('DOMContentLoaded', renderExcelNoOrderBtn);
+
+        // 킵출고리스트: 주문마다 어떤 재고 상품으로 나가는지 (재고출고 화면과 같은 기준 · keep-match.js) 2026-12-05
+        const KEEP_STOCK_HEADERS = ['확인', '재고 상품코드', '재고 도매처', '재고 도매상품명', '재고 컬러', '재고 사이즈', '재고 위치', '현재 상품화재고'];
+        const KEEP_STOCK_WIDTHS = [30, 12, 14, 26, 10, 10, 10, 12];
+        function keepStockCols(o, ctx) {
+            const m = keepMatchOrder(o, ctx), p = m.product;
+            if (!p) return [m.candidates && m.candidates.length ? `재고 후보 ${m.candidates.length}개 · 재고출고 화면에서 골라주세요` : '재고 못 찾음 · 재고출고 화면에서 검색해 연결', '', '', '', '', '', '', ''];
+            const i = ctx.inv.get(p.id);
+            return [m.how === '지정' ? '⚠ 주문 상품명과 재고 이름 다름 (직접 연결)' : '', p.code || '', p.wholesale_company || '', p.wholesale_product || '', p.color || '', p.size || '', i?.location || '', i ? i.qty_a : 0];
+        }
 
         async function downloadMasterExcel() {
             const dir = excelNoOrder === 'asc' ? 1 : -1;
@@ -7989,7 +8000,9 @@
             try {
                 const template = await loadFulfillmentTemplate();
                 const baseFormXml = await template.file(FORM_SHEET_PATH).async('string');
-                const zip = await buildWorkbookFromTemplate(buildAdminWorkbookSheets(list, baseFormXml));
+                let keepCtx = null;   // 재고 정보를 못 불러와도 엑셀은 그대로 받음
+                try { if (typeof keepMatchLoad === 'function') keepCtx = await keepMatchLoad(supabaseClient); } catch (e) { console.warn('킵 재고 정보 못 불러옴', e); }
+                const zip = await buildWorkbookFromTemplate(buildAdminWorkbookSheets(list, baseFormXml, keepCtx));
                 const p = getKstParts();
                 const shipFilter = document.getElementById('admin-ship-filter');
                 const shipOpt = Array.from(shipFilter.options).find(op => op.value === adminQuery.ship);
@@ -8009,6 +8022,8 @@
     <script src="color-words.js"></script>
     <script src="order-ai.js"></script>
     <script src="hap-keep.js"></script>
+    <script src="company-unify.js"></script>
+    <script src="keep-match.js"></script>
     <script>hkSingleInit();</script>
     <!-- 관리자 > AI 상담 (답변 대기 문의, 답변 모음집) -->
     <script src="inquiry-admin.js"></script>
