@@ -19,6 +19,7 @@ window.PICKING_DEMO = (function () {
         ['연습샵A', '미기재', '미유니트', '밤색', 'FREE', '미유니트/밤색', 2, 0, 'A-4'],
         ['연습샵B', '모던', '래글런돌돌이니트', '옐로우', 'FREE', '래글런돌돌이니트/옐로우', 1, 0, '가-7'],
         ['연습샵B', '럭키룸', '캐시원온보트넥니트', '베이지', 'FREE', '캐시원온보트넥니트/베이지', 2, 0, '가-7'],
+        ['연습샵A', '동대문', '앙고라 V넥', '베이지', 'FREE', '', 2, 0, 'B-1'],   // 재고 이름이 주문 상품명과 아주 다른 경우
     ];
     const SAMPLE_ORDERS = [
         [1, '연습샵A', '가짜1', '(킵)페민가디건/베이지/1개', '', '', 1, '풀필먼트', '미출고'],
@@ -28,8 +29,8 @@ window.PICKING_DEMO = (function () {
         [5, '연습샵A', '가짜5', '(킵)쿠마니트/아이보리/1개', '', '', 1, '풀필먼트', '미출고'],
         [6, '연습샵A', '가짜6', '(킵)없는니트/블랙/1개', '', '', 1, '풀필먼트', '미출고'],
         [7, '연습샵A', '가짜7', '미유니트/밤색/1개', '', '', 1, '풀필먼트', '미출고'],
-        [8, '연습샵B', '가짜8', '(합)(킵)래글런돌돌이니트/옐로우/프리/1개', '', '', 1, '풀필먼트', '출고완료'],
-        [9, '연습샵B', '가짜9', '(킵)캐시원온보트넥니트/베이지/프리/1개', '', '', 1, '일반택배', '미출고'],
+        [8, '연습샵B', '가짜8', '(합)(킵)래글런돌돌이니트/옐로우/프리/1개', '', '', 1, '풀필먼트', '미출고'],
+        [9, '연습샵A', '가짜9', '(킵)데이 울 앙고라 니트/베이지/1개', '', '', 1, '풀필먼트', '미출고'],
         [10, '연습샵B', '가짜10', '(킵)캐시원온보트넥니트/베이지/프리/1개', '', '', 1, '풀필먼트', '미출고'],
     ];
 
@@ -131,6 +132,9 @@ window.PICKING_DEMO = (function () {
                 <button id="demo-reset" class="px-3 py-1.5 bg-white border border-amber-400 rounded-lg font-bold text-xs">처음 자료로</button>
             </span>`;
         document.body.prepend(bar);
+        // 연습 화면은 실제 DB 를 안 쓰므로 '실제 DB 연결' 빨간 띠는 치움
+        const dropBanner = () => document.getElementById('test-site-banner')?.remove();
+        dropBanner(); document.addEventListener('DOMContentLoaded', () => setTimeout(dropBanner, 0));
         document.getElementById('demo-dl').onclick = () => XLSX.writeFile(sampleBook(), '재고출고_연습엑셀.xlsx');
         document.getElementById('demo-reset').onclick = () => { db = build(SAMPLE_STOCK, SAMPLE_ORDERS); reload(); };
         document.getElementById('demo-up').onchange = async e => {
