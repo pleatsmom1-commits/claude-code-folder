@@ -162,6 +162,13 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
         fakeDay.row = { confirmed_at: now(), confirmer: '관리', auto: false, times: (fakeDay.row ? fakeDay.row.times : 0) + 1 };
         return json(200, fakeDay.row);
       }
+      if (url.pathname.endsWith('inventory_set_note')) {
+        const pr = tables.products.find(x => x.id === body.p_product_id);
+        let r = tables.inventory.find(x => x.product_id === body.p_product_id);
+        if (!r) { r = { product_id: pr.id, company: pr.company, qty_a: 0, qty_b: 0, qty_defect: 0, location: '', memo: '' }; tables.inventory.push(r); }
+        r.seller_note = String(body.p_note || '').trim().slice(0, 500);
+        return json(200, r);
+      }
       if (url.pathname.endsWith('inventory_adjust')) {
         const [st, data] = rpcMove({ ...body, p_kind: '조정' });
         if (st === 200) tables.inventory_moves[tables.inventory_moves.length - 1].seller_reason = body.p_seller_reason;
@@ -377,6 +384,17 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   check('re-upload: 꽃니트 1, others of 가나샵 -> 0', qty('꽃니트').qty_a === 1 && qty('꽃니트').qty_b === 0 && qty('청바지').qty_a === 0 && qty('새가디건').qty_a === 0);
 
   // ---------- 8. 셀러: 보기만 ----------
+  // 관리자 메모 (셀러도 봄)
+  await page.goto(PAGE); await page.waitForTimeout(1500);
+  const movesBeforeNote = tables.inventory_moves.length;
+  await row('꽃니트').locator('textarea.note-input').fill('검정 F 2개 올이 조금 풀림, 출고 전 확인');
+  await row('꽃니트').locator('textarea.note-input').press('Tab'); await page.waitForTimeout(600);
+  const noteRow = tables.inventory.find(r => r.product_id === tables.products.find(p => p.wholesale_product === '꽃니트').id);
+  check('admin note saved via inventory_set_note, no stock move', noteRow && noteRow.seller_note === '검정 F 2개 올이 조금 풀림, 출고 전 확인' && tables.inventory_moves.length === movesBeforeNote, JSON.stringify(noteRow));
+  await page.reload(); await page.waitForTimeout(1500);
+  check('admin note stays after reload', (await row('꽃니트').locator('textarea.note-input').inputValue()) === '검정 F 2개 올이 조금 풀림, 출고 전 확인');
+  noteRow.memo = '내부메모-비공개';
+  await page.screenshot({ path: path.join(__dirname, 'out', 'shot-inventory-admin-note.png') });
   await page.goto(INDEX); await page.waitForTimeout(800);
   await page.evaluate(() => logout()); await page.waitForTimeout(800);
   await page.click('#tab-btn-seller');
@@ -386,6 +404,8 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   await page.goto(PAGE); await page.waitForTimeout(1500);
   const sText = await page.textContent('#list');
   check('seller sees own stock only, read-only', sText.includes('꽃니트') && (await page.locator('#list .qty').count()) === 0 && !(await page.isVisible('button:has-text("+ 입고")')), sText.slice(0, 120));
+  check('seller sees admin note read-only, not internal memo', sText.includes('검정 F 2개 올이 조금 풀림') && !sText.includes('내부메모-비공개') && (await page.locator('#list textarea').count()) === 0);
+  await page.screenshot({ path: path.join(__dirname, 'out', 'shot-inventory-seller-note.png') });
   const sBanner = await page.textContent('#day-banner');
   check('seller also has [초기화] button', await page.isVisible('#f-reset'));
   check('seller banner: 재고출고중 without confirm button', sBanner.includes('재고출고중') && !sBanner.includes('재고정리완료'), sBanner.replace(/\s+/g, ' '));
