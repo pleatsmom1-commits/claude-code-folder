@@ -7681,11 +7681,16 @@
         }
 
         // 일반 표 시트 XML (1행 머리글: 원본 양식의 노란 머리글 서식 사용, 머리글 고정)
-        function buildTableSheetXml(headers, rows, widths) {
+        // rowStyles: 줄마다 서식 번호 (없으면 기본). 예) 킵출고리스트 재고없음 줄 = RED_ROW_STYLE
+        function buildTableSheetXml(headers, rows, widths, rowStyles) {
             const lastCol = colLetter(Math.max(headers.length, 1) - 1);
             const lastRow = rows.length + 1;
             const head = `<row r="1" ht="30" customHeight="1">${headers.map((h, c) => xlsxCell(`${colLetter(c)}1`, h, 2)).join('')}</row>`;
-            const body = rows.map((vals, i) => `<row r="${i + 2}">${vals.map((v, c) => xlsxCell(`${colLetter(c)}${i + 2}`, v, null)).join('')}</row>`).join('');
+            const body = rows.map((vals, i) => {
+                const st = rowStyles && rowStyles[i] != null ? rowStyles[i] : null;
+                const cells = st != null ? headers.map((h, c) => vals[c]) : vals;   // 빨간 줄은 빈 칸까지 칠함
+                return `<row r="${i + 2}">${cells.map((v, c) => xlsxCell(`${colLetter(c)}${i + 2}`, v, st)).join('')}</row>`;
+            }).join('');
             return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
                 + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
                 + `<dimension ref="A1:${lastCol}${lastRow}"/>`
@@ -7731,9 +7736,33 @@
         }
 
         // 원본 양식 파일의 서식(styles)을 그대로 쓰면서 시트를 sheets 목록으로 교체한 엑셀 파일
+        // 빨간 줄 서식(연한 빨강 바탕 + 진한 빨강 굵은 글씨)을 양식 서식 맨 끝에 하나 덧붙임 → 번호 RED_ROW_STYLE
+        const RED_ROW_STYLE = 24;   // 양식 서식이 24개(0~23)라 25번째 = 24
+        async function addRedRowStyle(zip) {
+            const f = zip.file('xl/styles.xml');
+            if (!f) return;
+            let x = await f.async('string');
+            const bump = (tag, item) => {
+                let idx = 0;
+                x = x.replace(new RegExp(`<${tag}( [^>]*)?>([\\s\\S]*?)</${tag}>`), (all, attrs, inner) => {
+                    idx = Number(((attrs || '').match(/count="(\d+)"/) || [])[1]);
+                    if (!isFinite(idx)) idx = (inner.match(new RegExp(`<${tag.slice(0, -1)}[ >/]`, 'g')) || []).length;
+                    const a = (attrs || '').replace(/count="\d+"/, `count="${idx + 1}"`);
+                    return `<${tag}${a}>${inner}${item}</${tag}>`;
+                });
+                return idx;
+            };
+            const font = bump('fonts', '<font><b/><sz val="11"/><color rgb="FFC00000"/><name val="맑은 고딕"/><family val="3"/><charset val="129"/></font>');
+            const fill = bump('fills', '<fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor indexed="64"/></patternFill></fill>');
+            const xf = bump('cellXfs', `<xf numFmtId="0" fontId="${font}" fillId="${fill}" borderId="0" xfId="0" applyFont="1" applyFill="1"/>`);
+            if (xf !== RED_ROW_STYLE) console.warn('빨간 줄 서식 번호가 다름', xf);
+            zip.file('xl/styles.xml', x);
+        }
+
         async function buildWorkbookFromTemplate(sheets) {
             const zip = await loadFulfillmentTemplate();
             zip.forEach(path => { if (/^xl\/worksheets\/sheet\d+\.xml$/.test(path)) zip.remove(path); });
+            await addRedRowStyle(zip);
             sheets.forEach((sh, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, sh.xml));
 
             let wbXml = await zip.file('xl/workbook.xml').async('string');
@@ -7949,8 +7978,13 @@
                 { name: '셀러별 접수유형', xml: buildTableSheetXml(['셀러 가입상호', '접수유형', '풀필 상품수', '일반 상품수', '당택 상품수', '킵 요청수'], typeRows, [16, 30, 12, 12, 12, 10]) },
                 { name: '풀필도소매명', xml: buildTableSheetXml(retailHeaders, fulfill.map(retailRow), retailWidths) },
                 { name: '풀필도소매명(업체별)', xml: buildGroupedRetailSheetXml(fulfill) },
-                { name: '킵출고리스트', xml: buildTableSheetXml([...retailHeaders, '밤낮딜리버리 전달메세지', ...(keepCtx ? KEEP_STOCK_HEADERS : [])],
-                    keepShip.map(o => [...retailRow(o), o.bamnat_memo || '', ...(keepCtx ? keepStockCols(o, keepCtx) : [])]), [...retailWidths, 40, ...(keepCtx ? KEEP_STOCK_WIDTHS : [])]) },
+                { name: '킵출고리스트', xml: (() => {
+                    const rows = keepShip.map(o => [...retailRow(o), o.bamnat_memo || '', ...(keepCtx ? keepStockCols(o, keepCtx) : [])]);
+                    // 재고표에서 찾았는데 현재 상품화재고가 0 → 줄 전체 빨간색 (확인 칸 '재고없음')
+                    const stockCol = retailHeaders.length + 1 + KEEP_STOCK_HEADERS.length - 1;
+                    const styles = keepCtx ? rows.map(r => (r[retailHeaders.length + 2] !== '' && Number(r[stockCol]) <= 0 ? RED_ROW_STYLE : null)) : null;
+                    return buildTableSheetXml([...retailHeaders, '밤낮딜리버리 전달메세지', ...(keepCtx ? KEEP_STOCK_HEADERS : [])], rows, [...retailWidths, 40, ...(keepCtx ? KEEP_STOCK_WIDTHS : [])], styles);
+                })() },
                 { name: '밤낮전달메세지리스트', xml: buildTableSheetXml([...retailHeaders, '밤낮딜리버리 전달메세지'], withMemo.map(o => [...retailRow(o), o.bamnat_memo || '']), [...retailWidths, 40]) }
             ];
         }
@@ -7977,7 +8011,9 @@
             const m = keepMatchOrder(o, ctx), p = m.product;
             if (!p) return [m.candidates && m.candidates.length ? `재고 후보 ${m.candidates.length}개 · 재고출고 화면에서 골라주세요` : '재고 못 찾음 · 재고출고 화면에서 검색해 연결', '', '', '', '', '', '', ''];
             const i = ctx.inv.get(p.id);
-            return [m.how === '지정' ? '⚠ 주문 상품명과 재고 이름 다름 (직접 연결)' : '', p.code || '', p.wholesale_company || '', p.wholesale_product || '', p.color || '', p.size || '', i?.location || '', i ? i.qty_a : 0];
+            const qty = i ? Number(i.qty_a) || 0 : 0;
+            const notes = [qty <= 0 ? '재고없음' : '', m.how === '지정' ? '⚠ 주문 상품명과 재고 이름 다름 (직접 연결)' : ''].filter(Boolean);
+            return [notes.join(' · '), p.code || '', p.wholesale_company || '', p.wholesale_product || '', p.color || '', p.size || '', i?.location || '', qty];
         }
 
         async function downloadMasterExcel() {

@@ -53,6 +53,7 @@ const tables = {
     O('k1', 11, '가나샵', '(킵)플라워 니트 검정', 1, ago(1)),          // 재고 1개를 o1 이 먼저 씀 → 재고 없음
     O('k2', 12, '가나샵', '(킵)없는상품', 1, ago(1)),                  // 재고 못 찾음
     O('k3', 13, '다라상회', '(킵)딴이름 체인', 1, ago(1)),             // 재고 이름이 아예 다름 → 검색해서 연결
+    O('k4', 14, '가나샵', '(킵)와이드 데님 S', 1, ago(1), { wholesale_company: '도매B', wholesale_product: '청바지' }),   // 재고표에 있지만 상품화재고 0
   ],
   couriers: [], address_book: [], pickup_requests: [], settlements: [], settle_contacts: [], stock_items: [],
 };
@@ -197,7 +198,7 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   const rowOf = no => page.locator('#pick-list tr').filter({ hasText: new RegExp(`(^|\\s)${no}-1 받는${no}$`) });
   const rowText = async no => (await rowOf(no).innerText()).replace(/\s+/g, ' ');
   const filters = await flat('#filters');
-  check('chips: 전체 6 · 출고 가능 2 · 재고 못 찾음 3 · 재고 없음 1', /전체 6/.test(filters) && /출고 가능 2/.test(filters) && /재고 못 찾음 3/.test(filters) && /재고 없음 1/.test(filters), filters);
+  check('chips: 전체 7 · 출고 가능 2 · 재고 못 찾음 3 · 재고 없음 2', /전체 7/.test(filters) && /출고 가능 2/.test(filters) && /재고 못 찾음 3/.test(filters) && /재고 없음 2/.test(filters), filters);
   check('o1 (no 킵, stock) 출고 가능 + (킵) 붙는다는 안내', /출고 가능.*\(킵\) 없이 접수/.test(await rowText(1)), await rowText(1));
   check('o3 출고 가능 x2', /출고 가능.*A-1.*2/.test(await rowText(3)));
   check('k1 재고 없음 (먼저 들어온 주문이 씀)', /재고 없음.*먼저 들어온 주문이 씀/.test(await rowText(11)), await rowText(11));
@@ -208,7 +209,7 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   let buy = (await page.locator('#buy-list').textContent()).replace(/\s+/g, ' ');
   check('buy list still has 청바지·못 찾은 상품', buy.includes('청바지') && buy.includes('모르는상품') && buy.includes('재고에서 못 찾음'), buy);
   await page.click('#filters button:has-text("재고 없음")'); await page.waitForTimeout(200);
-  check('filter chip shows only 재고 없음', (await page.locator('#pick-list tr').count()) === 1);
+  check('filter chip shows only 재고 없음', (await page.locator('#pick-list tr').count()) === 2);
   await page.click('#filters button:has-text("전체")'); await page.waitForTimeout(200);
 
   // ---------- 재고 검색 · 연결 ----------
@@ -264,13 +265,22 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   const dlP = page.waitForEvent('download', { timeout: 15000 }); page.evaluate(() => downloadMasterExcel()).catch(e => console.log('EVAL', e.message));
   const mdl = await dlP.catch(e => { console.log('DIALOGS', dialogs.slice(-3)); throw e; });
   const mPath = path.join(__dirname, 'out', 'master.xlsx'); await mdl.saveAs(mPath);
-  const kws = XLSX.readFile(mPath).Sheets['킵출고리스트'];
+  const kws = XLSX.readFile(mPath, { cellStyles: true }).Sheets['킵출고리스트'];
   const krows = kws ? XLSX.utils.sheet_to_json(kws, { header: 1, defval: '' }) : [];
   const kh = krows[0] || [];
   const kr = name => krows.find(r => r.includes(name)) || [];
   check('킵출고리스트 has 재고 columns', kh.includes('확인') && kh.includes('재고 상품코드') && kh.includes('재고 위치'), JSON.stringify(kh));
   check('k3: 재고 P000004 + 이름 다름 표시', kr('(킵)딴이름 체인').includes('P000004') && kr('(킵)딴이름 체인').some(v => String(v).includes('이름 다름')), JSON.stringify(kr('(킵)딴이름 체인')));
   check('k2: 재고 못 찾음', kr('(킵)없는상품').some(v => String(v).includes('재고 못 찾음')));
+  // 재고표에서 찾았지만 현재 상품화재고 0 → 확인 칸 '재고없음' + 줄 전체 빨간색 (2026-12-09)
+  const kRowIdx = krows.findIndex(r => r.includes('(킵)와이드 데님 S'));
+  const kz = krows[kRowIdx] || [];
+  check('k4: 재고 0 → 확인 칸 재고없음', kz[kh.indexOf('확인')] === '재고없음' && kz[kh.indexOf('현재 상품화재고')] === 0, JSON.stringify(kz));
+  const redCell = kws[XLSX.utils.encode_cell({ r: kRowIdx, c: 0 })];
+  const redStyle = JSON.stringify(redCell && redCell.s || {});
+  check('k4: 줄 빨간색', /FFC7CE/i.test(redStyle), redStyle);
+  const okCell = kws[XLSX.utils.encode_cell({ r: krows.findIndex(r => r.includes('(킵)딴이름 체인')), c: 0 })];
+  check('k3: 재고 있는 줄은 빨간색 아님', !/FFC7CE/i.test(JSON.stringify(okCell && okCell.s || {})));
   check('k1: 재고 상품 P000001 (이름 같음 → 확인 칸 비움)', kr('(킵)플라워 니트 검정').includes('P000001') && kr('(킵)플라워 니트 검정')[kh.indexOf('확인')] === '');
 
   // ---------- 셀러는 못 씀 ----------
