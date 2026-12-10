@@ -4168,6 +4168,11 @@
                 return;
             }
 
+            // 셀러가 (킵)을 적었는데 맞는 재고가 없으면: 재고를 고르거나 (킵)을 뺄지 먼저 정해야 함 (hap-keep.js)
+            if (typeof hkSingle !== 'undefined' && hkSingle.row && hkSingle.row.hkAsk) {
+                alert('(킵)을 적으셨지만 재고가 없는 제품으로 나옵니다.\n상품명 아래에서 맞는 재고를 고르거나, 맞는 재고가 없으면 [(킵) 빼고 사입]을 골라 주세요.');
+                return;
+            }
             const newOrder = {
                 id: generateOrderId('ORD'),
                 seller_company: currentSellerAccount.company,

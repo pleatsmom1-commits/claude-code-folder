@@ -346,7 +346,7 @@ const aiMallText = o => {
     return parts.filter(Boolean).join(' / ');
 };
 const aiProductText = o => {
-    const base = aiMallText(o);
+    const base = o.hkDrop && typeof hkUnkeep === 'function' ? hkUnkeep(aiMallText(o)) : aiMallText(o);
     const qty = /\d+\s*개\s*$/.test(base) ? '' : ` / ${o.qty}개`;
     // (합)·(킵) 표시는 hap-keep.js 의 hkMark: 이미 있으면 두 번 붙이지 않음
     return typeof hkMark === 'function' ? hkMark(base + qty + (typeof hkPickTag === 'function' ? hkPickTag(o) : ''), o.combined, !!o.hkKeep) : (o.combined ? '(합)' : '') + base + qty;
@@ -382,6 +382,9 @@ function aiRender() {
         hkAllocate(live.map(o => Object.assign(o, { product: aiMallText(o) })));
     }
     const keepN = live.filter(o => o.hkKeep).length;
+    // 셀러가 (킵)을 적었는데 맞는 재고가 없는 줄: 셀러가 정할 때까지 접수 안 됨 (hap-keep.js)
+    const askN = live.filter(o => o.hkAsk).length;
+    if (askN && !whyOff) whyOff = `<b>(킵)을 적으셨지만 재고가 없는 제품으로 나오는 주문 ${askN}건이 있어요.</b><br>맞는 재고를 골라 (킵)을 남기거나, 맞는 재고가 없으면 [(킵) 빼고 사입]을 골라 주세요.`;
     const tr = aiOrder.rows.map((o, i) => {
         const prob = aiProblem(o);
         const stock = o.match ? aiOrder.stock.get(o.match.id) : undefined;
@@ -440,7 +443,7 @@ function aiRender() {
         <div class="flex justify-end items-center gap-3 flex-wrap">
             ${whyOff ? `<div id="ai-submit-why" class="flex-1 min-w-[240px] max-w-2xl text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">⚠️ ${whyOff}</div>` : ''}
             ${whyOff && noWholesale ? `<button onclick="aiFillUnknownWholesale()" class="px-3 py-2 bg-white border border-amber-300 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-lg">빈 도매처 칸을 쇼핑몰상품명으로 채우기 (${noWholesale}건)</button>` : ''}
-            <button id="btn-ai-submit" onclick="aiSubmit()" ${bad.length || !live.length ? 'disabled' : ''} class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold rounded-lg text-sm shadow">
+            <button id="btn-ai-submit" onclick="aiSubmit()" ${bad.length || !live.length || askN ? 'disabled' : ''} class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold rounded-lg text-sm shadow">
                 이대로 주문접수 (${live.length}건)
             </button>
         </div>`;
@@ -738,6 +741,7 @@ async function aiSubmit() {
     if (!canAddOrders()) { alert('관리자 승인 전이거나 이용이 정지된 계정은 주문을 등록할 수 없습니다.'); return; }
     if (aiOrder.mode !== 'buy' && blockIfShipClosed()) return;
     const live = aiOrder.rows.filter(o => !o.removed);
+    if (aiOrder.mode !== 'buy' && live.some(o => o.hkAsk)) { alert('(킵)을 적으셨지만 재고가 없는 제품으로 나오는 주문이 있어요. 맞는 재고를 고르거나 [(킵) 빼고 사입]을 골라 주세요.'); return; }
     if (live.some(o => aiProblem(o).length)) { alert('받는분·연락처·주소·쇼핑몰상품명·도매처명·도매상품명 중 빈 칸이 있는 주문은 접수할 수 없어요.'); return; }
     if (!live.length) return;
     const keep = readKeepRequest();

@@ -47,6 +47,27 @@ const nameKey = v => colorNorm(String(v ?? '')
     .replace(/(^|[\s\/,()\[\]+])(\d*)\s*(set|셋|세트)(?=$|[\s\/,()\[\]+])/gi, '$1$2세트')
     .replace(/([가-힣])set(?=$|[\s\/,()\[\]+\d])/gi, '$1세트'));
 
+// 이름이 1~2글자만 다른지 (2026-12-10 대표님): 완전히 같으면 자동, 조금 다르면 "이 재고가 맞나요?"로 셀러에게 물어봄
+//  예) 골지브이넥니트 ↔ 골지V넥니트, 골지유넥 ↔ 골지U넥 (브이=V, 유=U 는 한 글자로 봄)
+function nameEdit(a, b) {
+    const m = a.length, n = b.length;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+        const cur = [i];
+        for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = cur;
+    }
+    return prev[n];
+}
+function nameNear(a, b) {
+    const k = v => String(v || '').replace(/브이(?=넥)/g, 'v').replace(/유(?=넥)/g, 'u');
+    a = k(a); b = k(b);
+    if (!a || !b || a === b) return a === b && !!a;
+    const len = Math.min(a.length, b.length);
+    if (len < 4) return false;
+    return nameEdit(a, b) <= (len >= 8 ? 2 : 1);
+}
+
 // 상품관리 상품의 컬러·사이즈 (2026-12-01): 컬러·사이즈 칸이 비어 있고 도매상품명·쇼핑몰상품명에
 //  "12번면슬렉스 / 블랙 / M" 처럼 적혀 있으면 그 글자를 컬러·사이즈로 봄
 //  (예전엔 칸이 비었다고 모든 컬러·사이즈 주문과 짝지어서, 화이트/M 주문이 블랙/M 상품·재고로 잡혔음)
@@ -173,11 +194,16 @@ function stockGrade(o, p, opt) {
     const full = gradeFullKey(o.product), base = gradeBaseKey(o.product);
     const malls = (p.mall_names || []).map(n => n && n.name).filter(Boolean);
     const wp = gradeBaseKey(p.wholesale_product);
-    let name = '';
+    let name = '', near = false;
     if (malls.some(n => gradeFullKey(n) === full || (base && gradeBaseKey(n) === base)) || (base && wp === base)) name = 'exact';
     else if (o.wholesale_product && wp && wp === gradeBaseKey(o.wholesale_product)
         && (!o.wholesale_company || colorNorm(p.wholesale_company) === colorNorm(o.wholesale_company))) name = 'exact';
     else if (base.length >= 2 && malls.some(n => { const k = gradeBaseKey(n); return k.length >= 2 && (base.includes(k) || k.includes(base)); })) name = 'similar';
+    // 도매처가 같고 도매상품명이 서로 들어 있거나 1~2글자만 다르면 비슷한 상품 → 사람이 확인 (2026-12-10)
+    else if (o.wholesale_product && o.wholesale_company && wp.length >= 2 && colorNorm(p.wholesale_company) === colorNorm(o.wholesale_company)
+        && (() => { const k = gradeBaseKey(o.wholesale_product); return k.length >= 2 && (wp.includes(k) || k.includes(wp) || nameNear(k, wp)); })()) { name = 'similar'; near = true; }
+    // 쇼핑몰상품명이 1~2글자만 다름 → 사람이 확인
+    else if (base.length >= 4 && malls.some(n => nameNear(gradeBaseKey(n), base))) { name = 'similar'; near = true; }
     const cs = gradeProductCS(p);
     // "플라워 니트 검정 F" 처럼 상품명 뒤에 컬러·사이즈를 띄어쓰기로 이어 적은 주문: 뒤에 붙은 낱말이 모두 컬러·사이즈면 같은 상품명으로 봄
     if (name !== 'exact') {
@@ -216,7 +242,7 @@ function stockGrade(o, p, opt) {
     }
     if (cs.lens.length && opt.lens.length && !opt.lens.some(t => cs.lens.includes(t))) { differ = true; why.push(`길이 다름 (재고 ${cs.size})`); }
     if (differ) return { grade: 'diff', name, reason: why.filter(w => /다름/.test(w)).join(' · ') };
-    if (name === 'similar') return { grade: 'check', name, reason: ['상품명이 비슷함'].concat(why).join(' · ') };
+    if (name === 'similar') return { grade: 'check', name, reason: [near ? '상품명이 조금 다름' : '상품명이 비슷함'].concat(why).join(' · ') };
     if (!cs.color && !cs.size && opt.hasOpt) return { grade: 'check', name, reason: '재고표에 컬러·사이즈가 없음', missing: true };
     if (unknown) return { grade: 'check', name, reason: why.filter((w, i, a) => a.indexOf(w) === i).join(' · '), missing: !fuzzy };
     return { grade: 'sure', name, reason: '' };
