@@ -54,7 +54,7 @@ function hkMemoSet(text, g, id) {
     try { const m = hkMemoAll(); if (id) m[aiNorm(text)] = id; else delete m[aiNorm(text)]; localStorage.setItem(hkMemoKey(), JSON.stringify(m)); } catch (e) { /* 저장 못 해도 접수에는 지장 없음 */ }
 }
 // 셀러가 확인 필요 줄에서 직접 고른 재고는 접수 상품명 뒤에 상품코드를 붙임 → 재고출고 화면이 그 재고로 찾음
-const hkPickTag = r => (r.pickId && r.hkProduct && r.hkKeep && !/P\d{6}/i.test(r.product || '') ? ` [${r.hkProduct.code}]` : '');
+const hkPickTag = r => (r.pickId > 0 && r.hkProduct && r.hkKeep && r.pickId !== r.hkSureId && !/P\d{6}/i.test(r.product || '') ? ` [${r.hkProduct.code}]` : '');
 // 재고 한 개를 사람이 알아보게: 도매처 · 도매상품명 [컬러] [사이즈] / 쇼핑몰상품명 / 상품코드(작게)
 function hkStockLabel(p, diffReason) {
     const chip = (v, bad) => (v ? ` <span class="px-1 rounded font-bold ${bad ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-700'}">${aiEsc(v)}</span>` : '');
@@ -64,14 +64,11 @@ function hkStockLabel(p, diffReason) {
         + chip(cs.color, /컬러 다름/.test(diffReason || '')) + chip(cs.size, /(사이즈|길이) 다름/.test(diffReason || ''))
         + `<br><span class="text-[11px] text-slate-500">${aiEsc(mall)}</span> <span class="text-[10px] text-slate-300">${aiEsc(p.code)}</span>`;
 }
-// 재고 일치 표시: 🟢 확실 / 🟡 확인 필요 / 🔴 다른 상품
+// 재고 표시 (2026-12-10 대표님: 초록·노랑만): 🟢 재고에서 출고 확실 / 🟡 셀러 확인 필요 / 그 외는 표시 없음
 function hkGradeBadge(r) {
-    const g = r.hkGrade || r.grade;
-    if (!g || !g.grade) return '';
-    const picked = g.grade !== 'sure' && r.pickId && r.hkProduct;
-    if (g.grade === 'sure' || picked) return `<div class="mb-1"><span class="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-black whitespace-nowrap">🟢 ${picked ? '직접 고름' : '확실'}</span>${picked && r.pickMemo ? '<div class="text-[11px] text-slate-400 mt-0.5">지난번에 고른 재고</div>' : ''}</div>`;
-    if (g.grade === 'check') return `<div class="mb-1"><span class="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[11px] font-black whitespace-nowrap">🟡 확인 필요</span><div class="text-[11px] text-amber-700 font-bold mt-0.5">${aiEsc(g.reason)}</div></div>`;
-    return `<div class="mb-1"><span class="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-black whitespace-nowrap">🔴 다른 상품</span><div class="text-[11px] text-rose-700 font-bold mt-0.5">${aiEsc(g.reason)}</div></div>`;
+    if (r.hkAsk || r.hkAsk2) return '<div class="mb-1"><span class="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[11px] font-black whitespace-nowrap">🟡 확인 필요</span></div>';
+    if (r.hkKeep && r.hkProduct) return `<div class="mb-1"><span class="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-black whitespace-nowrap">🟢 ${r.pickId > 0 && r.pickId !== r.hkSureId ? '직접 고름' : '확실'}</span></div>`;
+    return '';
 }
 
 // 지금 쓸 수 있는 재고 = 상품화 재고 - 아직 출고 안 된 내 (킵) 주문 수량
@@ -102,15 +99,26 @@ function hkWidenForKeep(g, r, skipId) {
     return { grade: 'check', candidates: cands, reason: (g.reason ? g.reason + ' · ' : '') + '맞는 재고를 골라 주세요', widened: true, from: g.grade || '' };
 }
 
-// 줄마다 재고 배정. rows: [{ product, wholesaleCompany, wholesaleProduct, qty, keepOff }]
+// 줄마다 재고 배정. rows: [{ product, wholesaleCompany, wholesaleProduct, qty, pickId(고른 재고 id, 0 = 재고 안 씀) }]
 //  결과(줄에 씀): hkProduct(상품명), hkStock(남은 재고), hkKeep('seller'|'auto'|''), hkShort(모자란 수량), hkUsedUp(위 줄이 다 씀)
+// 이번 접수로 쓰는 재고 (셀러 화면에 실시간으로 보여 줌, 2026-12-10 대표님). 실제 차감은 출고확정 때 관리자가 함
+let hkUsage = { start: new Map(), used: new Map() };
 function hkAllocate(rows) {
     const avail = hkAvailMap();
+    hkUsage = { start: new Map(avail), used: new Map() };
     rows.forEach(r => {
         const qty = Math.max(1, Number(r.qty) || 1);
+        r.hkQty = qty;
+        r.hkAvailSnap = new Map(avail);   // 이 줄 바로 앞까지 쓰고 남은 재고
         // 쇼핑몰 주문서 올리기 줄은 이미 찾아 둔 상품(match)을 그대로 씀
         // 일치 등급: 확실하면 그 상품, 확인 필요면 셀러가 고른 것(r.pickId)만
         let g = r.match !== undefined && r.grade ? r.grade : hkGradeOf(r.product, r.wholesaleCompany, r.wholesaleProduct);
+        const keepText = HK_KEEP.test(r.product || '');
+        r.hkSureId = g.grade === 'sure' ? g.product.id : 0;
+        // 처음부터 확실한 재고가 있고 남은 수량도 있음 (고르지 않아도 되는 경우)
+        const natural = g.grade === 'sure' && (avail.get(g.product.id) || 0) > 0;
+        // 확인 필요(이름이 1~2글자 다름 등) 후보 중 남은 재고가 있는 것
+        const candStock = g.grade === 'check' && g.candidates.some(c => (avail.get(c.product.id) || 0) > 0);
         // 셀러가 (킵)을 적었는데 맞는 재고가 없거나(다른 상품·못 찾음) 남은 수량이 없으면, 고를 수 있는 재고 후보를 넓혀서 보여 줌
         if (HK_KEEP.test(r.product || '')) {
             if (g.grade !== 'sure' && g.grade !== 'check') g = hkWidenForKeep(g, r);
@@ -119,50 +127,56 @@ function hkAllocate(rows) {
                 if (w.widened) { w.candidates.unshift({ product: g.product, grade: 'check', reason: '남은 수량 없음' }); g = w; }
             }
         }
-        if (r.match === undefined && r.pickId === undefined) { const m = hkMemoGet(hkStrip(r.product), g); if (m) { r.pickId = m; r.pickMemo = true; } }
+        if (keepText && r.match === undefined && r.pickId === undefined) { const m = hkMemoGet(hkStrip(r.product), g); if (m) { r.pickId = m; r.pickMemo = true; } }
         // 셀러가 고른 재고: 후보 중에서 고른 것 또는 [다른 재고 찾기]로 직접 찾은 것 (2026-12-10 대표님)
         const cands0 = g.candidates || [];
         let picked = r.pickId > 0 ? ((cands0.find(c => c.product.id === r.pickId) || {}).product || (aiOrder.products || []).find(x => x.id === r.pickId) || null) : null;
-        if (picked && (g.grade !== 'check' || !cands0.some(c => c.product.id === picked.id))) {
+        if (picked && picked.id !== r.hkSureId && (g.grade !== 'check' || !cands0.some(c => c.product.id === picked.id))) {
             // 후보에 없던 재고를 찾아 골랐으면 그 재고를 맨 위에 보여 줌
             g = { grade: 'check', candidates: [{ product: picked, grade: 'check', reason: '직접 찾음' }].concat(cands0.filter(c => c.product.id !== picked.id && c.grade !== 'diff')),
                 reason: '직접 찾은 재고', widened: true, searched: true, from: g.grade || '' };
         }
         r.hkGrade = g;
-        if (r.pickId > 0 && !picked && r.match === undefined) r.pickId = 0;
+        if (r.pickId > 0 && !picked && r.match === undefined) r.pickId = undefined;
         const p = r.match !== undefined ? r.match : (picked || (g.grade === 'sure' ? g.product : null));
         r.hkProduct = p;
         r.hkStock = p ? (aiOrder.stock.get(p.id) || 0) : null;
-        r.hkShort = 0; r.hkUsedUp = false; r.hkDrop = ''; r.hkAsk = ''; r.hkForce = false;
+        r.hkShort = 0; r.hkUsedUp = false; r.hkDrop = ''; r.hkAsk = ''; r.hkForce = false; r.hkAsk2 = false; r.hkC1 = false; r.hkC2 = false;
         const left = p ? (avail.get(p.id) || 0) : 0;
         r.hkLeft = left;
         if (hkSellerKeep(r.product, r.wholesaleCompany)) {
-            // 셀러가 (킵)을 적었어도: 맞는 재고가 있고 남은 수량이 있을 때만 (킵) 유지
-            //  (도매거래처명에만 '킵건'이라고 적은 줄은 상품명에 (킵)이 없으므로 예전처럼 그대로 둠)
-            if ((p && left > 0) || !HK_KEEP.test(r.product || '')) {
+            // 도매거래처명에만 '킵건'이라고 적은 줄은 상품명에 (킵)이 없으므로 예전처럼 그대로 둠
+            if (!keepText || (natural && r.pickId === undefined)) {
                 r.hkKeep = 'seller';
                 if (p) r.hkShort = Math.max(0, qty - left);
             } else {
-                // 맞는 재고가 없음 → 저절로 빼지 않고 셀러가 정함 (2026-12-10 대표님): 맞는 재고 고르기 / (킵) 빼기 / (후보가 없을 때) (킵) 그대로
-                r.hkUsedUp = !!(p && r.hkStock > 0 && left <= 0);
-                const why = p ? (r.hkStock <= 0 ? (r.pickId > 0 ? '고른 재고는 남은 수량이 없어요' : '찾은 재고는 남은 수량이 없어요')
-                        : `재고 ${r.hkStock}개는 먼저 적은 줄·먼저 접수한 (킵) 주문이 써요`)
-                    : g.widened ? (g.from === 'diff' ? '컬러·사이즈가 맞는 재고가 없어요' : g.from === 'sure' || /남은 수량/.test(g.reason) ? '찾은 재고는 남은 수량이 없어요' : '상품관리에서 맞는 재고를 바로 찾지 못했어요')
-                    : g.grade === 'check' ? '어느 재고인지 아직 고르지 않았어요'
-                    : g.grade === 'diff' ? '컬러·사이즈가 맞는 재고가 없어요'
-                    : '상품관리에서 맞는 재고를 찾지 못했어요';
-                if (r.pickId === 0) { r.hkKeep = ''; r.hkDrop = why; }
-                else if (r.pickId === -1) { r.hkKeep = 'seller'; r.hkForce = true; }
-                else { r.hkKeep = ''; r.hkAsk = why; }
+                // 노랑 1: (킵)을 적었는데 맞는 재고가 없음 → 셀러가 정함: 예상 재고 고르기 / 재고 찾기 / (킵) 빼고 사입
+                r.hkC1 = !natural;
+                if (r.pickId > 0 && p && left > 0) { r.hkKeep = 'seller'; r.hkShort = Math.max(0, qty - left); }
+                else {
+                    r.hkUsedUp = !!(p && r.hkStock > 0 && left <= 0);
+                    const why = p ? (r.hkStock <= 0 ? (r.pickId > 0 ? '고른 재고는 남은 수량이 없어요' : '찾은 재고는 남은 수량이 없어요')
+                            : `재고 ${r.hkStock}개는 먼저 적은 줄·먼저 접수한 (킵) 주문이 써요`)
+                        : g.widened ? (g.from === 'diff' ? '컬러·사이즈가 맞는 재고가 없어요' : g.from === 'sure' || /남은 수량/.test(g.reason) ? '찾은 재고는 남은 수량이 없어요' : '상품관리에서 맞는 재고를 바로 찾지 못했어요')
+                        : g.grade === 'check' ? '이름이 조금 다른 재고가 있어요. 맞는지 골라 주세요'
+                        : g.grade === 'diff' ? '컬러·사이즈가 맞는 재고가 없어요'
+                        : '상품관리에서 맞는 재고를 찾지 못했어요';
+                    r.hkKeep = '';
+                    if (r.pickId === 0) r.hkDrop = why; else r.hkAsk = why;
+                }
             }
-        } else if (p && left > 0 && !r.keepOff) {
-            r.hkKeep = 'auto';
-            r.hkShort = Math.max(0, qty - left);
         } else {
-            r.hkKeep = '';
-            r.hkUsedUp = !!(p && r.hkStock > 0 && left <= 0);
+            // 노랑 2: (킵)을 안 적었는데 밤낮창고에 재고가 있음 → "재고를 사용하고 (킵)을 표시할까요?" (고른 재고 = 예, 0 = 아니요·사입)
+            r.hkC2 = natural || candStock || r.pickId > 0;
+            if (r.pickId === 0) r.hkKeep = '';
+            else if (r.pickId > 0 && !r.pickMemo && p && left > 0) { r.hkKeep = 'auto'; r.hkShort = Math.max(0, qty - left); }
+            else if (natural || candStock) { r.hkKeep = ''; r.hkAsk2 = true; }
+            else { r.hkKeep = ''; r.hkUsedUp = !!(p && r.hkStock > 0 && left <= 0); }
         }
-        if (p && r.hkKeep) avail.set(p.id, Math.max(0, left - qty));
+        if (p && r.hkKeep) {
+            avail.set(p.id, Math.max(0, left - qty));
+            hkUsage.used.set(p.id, (hkUsage.used.get(p.id) || 0) + Math.min(qty, left));
+        }
     });
     return rows;
 }
@@ -186,12 +200,16 @@ function hkGroups(rows) {
 
 // 셀러가 적은 (킵)을 뺀 줄: 이유 표시
 const HK_ASK_TEXT = '재고가 없는 제품으로 나옵니다.';
-// [다른 재고 찾기] (2026-12-10 대표님): 추천한 재고가 아니면 내 재고에서 바로 찾아 고르기
+const HK_ASK2_TEXT = '밤낮창고에 재고가 있습니다.';
+// [맞는 재고 찾아보기] (2026-12-10 대표님): 내 재고에서 바로 찾아 고르기. folded 면 버튼만 보이고 누르면 검색칸이 열림
 const hkSearchQ = {};   // 화면을 다시 그려도 찾던 글자·결과가 남게
-function hkSearchBox(name, onpick) {
+function hkSearchBox(name, onpick, folded) {
     const q = hkSearchQ[name] || '';
-    return `<div class="mt-1.5"><input type="text" placeholder="🔍 다른 재고 찾기 (상품명·도매처·컬러)" value="${aiEsc(q)}" oninput="event.stopPropagation(); hkSearch(this)" onchange="event.stopPropagation()" onkeydown="if (event.key === 'Enter') event.preventDefault()"
-        data-name="${name}" data-onpick="${onpick}" class="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"><div id="hksr-${name}">${hkSearchList(q, onpick, name)}</div></div>`;
+    const inner = `<input type="text" placeholder="🔍 맞는 재고 찾아보기 (상품명·도매처·컬러)" value="${aiEsc(q)}" oninput="event.stopPropagation(); hkSearch(this)" onchange="event.stopPropagation()" onkeydown="if (event.key === 'Enter') event.preventDefault()"
+        data-name="${name}" data-onpick="${onpick}" class="w-full px-2 py-1 border border-slate-300 rounded text-[11px] bg-white"><div id="hksr-${name}">${hkSearchList(q, onpick, name)}</div>`;
+    if (folded && !q) return `<div class="mt-1"><button type="button" onclick="this.classList.add('hidden'); this.nextElementSibling.classList.remove('hidden'); this.nextElementSibling.querySelector('input').focus()"
+        class="text-[11px] text-indigo-600 font-bold hover:underline whitespace-nowrap">🔍 맞는 재고 찾아보기</button><div class="hidden">${inner}</div></div>`;
+    return `<div class="mt-1.5">${inner}</div>`;
 }
 function hkSearchList(q, onpick, name) {
     const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -202,7 +220,7 @@ function hkSearchList(q, onpick, name) {
     const hits = (aiOrder.products || []).filter(p => { const t = text(p), t2 = near(t); return words.every(w => t.includes(w) || t2.includes(near(w))); })
         .sort((a, b) => stockOf(b) - stockOf(a));
     // 맞는 것은 모두 보여 줌 (많으면 칸 안에서 위아래로 넘겨 봄)
-    return hits.length ? `<div class="text-[10px] text-slate-400 mt-1">${hits.length}개 찾음 · 재고 많은 순</div><div class="max-h-60 overflow-y-auto">` + hits.map(p => `<button type="button" value="${p.id}" onclick="hkSearchQ['${name}'] = ''; ${onpick}" class="w-full text-left flex items-start gap-1.5 px-2 py-1 mt-1 border border-indigo-200 rounded-lg bg-indigo-50/40 hover:bg-indigo-50"><span class="flex-1">${hkStockLabel(p)}</span><b class="${stockOf(p) > 0 ? 'text-emerald-700' : 'text-slate-400'} whitespace-nowrap">재고 ${stockOf(p)}</b></button>`).join('') + '</div>'
+    return hits.length ? `<div class="text-[10px] text-slate-400 mt-1">${hits.length}개 찾음 · 재고 많은 순 · 누르면 그 재고로 출고</div><div class="max-h-60 overflow-y-auto">` + hits.map(p => `<button type="button" value="${p.id}" onclick="hkSearchQ['${name}'] = ''; ${onpick}" class="w-full text-left flex items-start gap-1.5 px-2 py-1 mt-1 border border-indigo-200 rounded-lg bg-indigo-50/40 hover:bg-indigo-50"><span class="flex-1">${hkStockLabel(p)}</span><b class="${stockOf(p) > 0 ? 'text-emerald-700' : 'text-slate-400'} whitespace-nowrap">재고 ${stockOf(p)}</b></button>`).join('') + '</div>'
         : '<div class="text-[11px] text-slate-400 mt-1">찾는 재고가 없어요</div>';
 }
 function hkSearch(el) {
@@ -210,59 +228,52 @@ function hkSearch(el) {
     const box = document.getElementById('hksr-' + el.dataset.name);
     if (box) box.innerHTML = hkSearchList(el.value, el.dataset.onpick, el.dataset.name);
 }
-const hkDropNote = r => (r.hkDrop ? `<div class="mt-1 px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700"><b>(킵)을 빼고 사입으로 접수해요</b><br>${aiEsc(r.hkDrop)}</div>`
-    : r.hkForce ? '<div class="mt-1 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600"><b>(킵) 그대로 접수해요</b> · 재고는 밤낮에서 확인해요</div>' : '');
-// 셀러가 (킵)을 적었는데 맞는 재고가 없는 줄: 셀러가 정할 때까지 접수 안 됨
-function hkAskBox(r, onpick, name) {
-    const g = r.hkGrade || {};
-    const hasCands = g.grade === 'check';
-    const radio = (v, html) => `<label class="flex items-start gap-1.5 px-2 py-1 mt-1 border border-slate-200 rounded-lg bg-white cursor-pointer"><input type="radio" name="hkpick-${name}" value="${v}" ${r.pickId === v ? 'checked' : ''} onchange="${onpick}" class="mt-0.5"><span class="flex-1">${html}</span></label>`;
-    const head = `<div class="px-2 py-1.5 rounded-lg ${r.hkAsk ? 'bg-amber-50 border border-amber-300' : 'bg-slate-50 border border-slate-200'} text-[11px]">`
-        + `<b class="${r.hkAsk ? 'text-amber-800' : 'text-slate-700'}">⚠️ (킵)을 적으셨지만 ${HK_ASK_TEXT}</b><div class="text-slate-600">${aiEsc(r.hkAsk || r.hkDrop || '')}</div>`
-        + `<div class="text-slate-600 mt-0.5">${hasCands ? '위에서 맞는 재고를 고르거나 찾으면 (킵)이 남고, 없으면 아래를 골라 주세요.' : '재고를 찾아 고르면 (킵)이 남고, 맞는 재고가 없으면 (킵)을 빼 주세요.'}</div>`;
-    const opts = (hasCands ? '' : hkSearchBox(name + 'a', onpick)) + radio(0, '<b class="text-rose-700">맞는 재고가 없어요 → (킵) 빼고 사입</b>')
-        + (hasCands ? '' : radio(-1, '(킵) 그대로 두기 <span class="text-slate-400">(재고는 밤낮에서 확인)</span>'));
-    return head + opts + '</div>' + hkDropNote(r);
+// 남은 재고 표시: 남은 2개 (전체 3)
+const hkLeftTag = (left, total) => `<b class="${left > 0 ? 'text-emerald-700' : 'text-slate-400'} whitespace-nowrap">남은 ${left}개${total !== left ? `<span class="block text-[10px] font-normal text-slate-400">전체 ${total}</span>` : ''}</b>`;
+// 이 줄이 재고를 쓰면: 이 주문 n개 사용 · 남은 재고 a개 → b개
+const hkUseNote = r => (r.hkKeep && r.hkProduct ? `<div class="text-[11px] text-emerald-800 bg-emerald-50 rounded px-1.5 py-0.5 mt-1 inline-block">이 주문 <b>${Math.min(r.hkQty || 1, r.hkLeft)}개</b> 사용 · 남은 재고 ${r.hkLeft}개 → <b>${Math.max(0, r.hkLeft - (r.hkQty || 1))}개</b></div>` : '');
+// 이번 접수 전체: 상품마다 지금 쓸 수 있는 재고 → 이번에 쓰는 수량 → 남는 재고
+function hkUsageBox() {
+    const byId = new Map((aiOrder.products || []).map(p => [p.id, p]));
+    const items = [...hkUsage.used.entries()].filter(([, n]) => n > 0).map(([id, n]) => ({ p: byId.get(id), n, start: hkUsage.start.get(id) || 0, total: aiOrder.stock ? aiOrder.stock.get(id) || 0 : 0 })).filter(x => x.p);
+    if (!items.length) return '';
+    return `<div class="text-xs bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2"><div class="font-bold text-emerald-900">📦 이번 접수로 쓰는 재고 <span class="font-normal text-emerald-700">(실제 재고 차감은 출고할 때 밤낮에서 해요)</span></div>`
+        + items.map(x => `<div class="flex flex-wrap items-center gap-x-2 mt-1"><span>${hkStockLabel(x.p).replace(/<br>.*$/, '')}</span><span class="text-slate-600">쓸 수 있는 재고 <b>${x.start}개</b>${x.total !== x.start ? ` <span class="text-slate-400">(전체 ${x.total}개 중 먼저 접수한 (킵) 주문 ${x.total - x.start}개)</span>` : ''} → 이번 접수 <b class="text-emerald-700">${x.n}개 사용</b> → 남는 재고 <b>${Math.max(0, x.start - x.n)}개</b></span></div>`).join('')
+        + '</div>';
 }
+const hkShortNote = r => (r.hkShort ? `<div class="text-[11px] text-amber-700 font-bold mt-0.5">재고가 모자라요 → 모자란 ${r.hkShort}개는 사입해서 함께 출고</div>` : '');
+// (킵) 칸: 🟢 재고에서 출고 / 🟡 노랑1·노랑2 고르기 / 그 외는 [맞는 재고 찾아보기]만
 const hkKeepCell = (r, onchange, onpick, name) => {
-    const ask = onpick && (r.hkAsk || r.hkDrop || r.hkForce);
-    return hkKeepCell0(r, onchange, onpick, name, ask) + (ask ? hkAskBox(r, onpick, name) : hkDropNote(r));
-};
-const hkKeepCell0 = (r, onchange, onpick, name, ask) => {
     const g = r.hkGrade || { grade: '', candidates: [] };
-    // 확인 필요: 후보 재고를 보여 주고 셀러가 고름 (안 고르면 재고를 쓰지 않고 사입)
-    if (g.grade === 'check' && onpick) {
-        const stockOf = p => (aiOrder.stock ? aiOrder.stock.get(p.id) || 0 : 0);
-        const cands = g.candidates.slice().sort((a, b) => stockOf(b.product) - stockOf(a.product)).slice(0, 8);
-        const opt = (id, html, right) => `<label class="flex items-start gap-1.5 px-2 py-1 mt-1 border border-slate-200 rounded-lg bg-white cursor-pointer"><input type="radio" name="hkpick-${name}" value="${id}" ${(r.pickId || 0) === id ? 'checked' : ''} onchange="${onpick}" class="mt-0.5"><span class="flex-1">${html}</span>${right || ''}</label>`;
-        const list = cands.map(c => opt(c.product.id, hkStockLabel(c.product), `<b class="${stockOf(c.product) > 0 ? 'text-emerald-700' : 'text-slate-400'} whitespace-nowrap">재고 ${stockOf(c.product)}</b>`)).join('')
-            + (ask ? '' : opt(0, '맡긴 재고가 아니에요 (사입)')) + (cands.length === 1 && !g.widened ? '<div class="text-[11px] text-slate-400 mt-1">한 번 고르면 다음부터 같은 상품명은 묻지 않아요.</div>' : '');
-        let tail = '';
-        if (r.hkProduct && r.pickId && !r.hkDrop) {
-            if (r.hkKeep === 'seller') tail = '';
-            else if (r.hkStock <= 0) tail = '<div class="text-[11px] text-slate-500 mt-1">이 재고는 남은 수량이 없어요 → 사입</div>';
-            else if (r.hkUsedUp) tail = `<div class="text-[11px] text-slate-500 mt-1">재고 ${r.hkStock}개는 먼저 적은 줄·먼저 접수한 (킵) 주문이 써요 → 사입</div>`;
-            else if (r.hkShort) tail = `<div class="text-[11px] text-amber-700 font-bold mt-1">재고가 모자라요 → 모자란 ${r.hkShort}개는 사입해서 함께 출고</div>`;
-        }
-        return `<div class="font-bold text-slate-700">${cands.length > 1 ? '어느 재고인지 골라 주세요' : '이 재고가 맞나요?'}</div>${list}${hkSearchBox(name, onpick)}${tail}`
-            + (r.hkKeep === 'seller' && !r.hkForce ? '<div class="text-[11px] text-slate-500 mt-1">상품명에 (킵)을 적으셨어요 · 고르신 재고에서 나가요</div>' : '');
+    const stockOf = p => (aiOrder.stock ? aiOrder.stock.get(p.id) || 0 : 0);
+    const radio = (v, html, right) => `<label class="flex items-start gap-1.5 px-2 py-1 mt-1 border ${r.pickId === v ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 bg-white'} rounded-lg cursor-pointer"><input type="radio" name="hkpick-${name}" value="${v}" ${r.pickId === v ? 'checked' : ''} onchange="${onpick}" class="mt-0.5"><span class="flex-1">${html}</span>${right || ''}</label>`;
+    const leftOf = p => (r.hkAvailSnap ? r.hkAvailSnap.get(p.id) || 0 : stockOf(p));
+    const stockRadio = (p, label) => radio(p.id, (label ? `<div class="text-[10px] font-bold text-indigo-700">${label}</div>` : '') + hkStockLabel(p), hkLeftTag(leftOf(p), stockOf(p)));
+    // 고를 재고 후보: 확실한 재고, 또는 확인 필요 후보(재고 많은 순)
+    const cands = g.grade === 'sure' ? [g.product] : g.grade === 'check' ? g.candidates.map(c => c.product).sort((a, b) => stockOf(b) - stockOf(a)).slice(0, 8) : [];
+    if (r.hkC1 && onpick) {
+        const box = r.hkAsk ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200';
+        return `<div class="px-2 py-1.5 rounded-lg border ${box} text-[11px]"><b class="text-amber-800">⚠️ (킵)을 적으셨지만 ${HK_ASK_TEXT}</b>`
+            + (r.hkAsk || r.hkDrop ? `<div class="text-slate-600">${aiEsc(r.hkAsk || r.hkDrop)}</div>` : '')
+            + (cands.length ? `<div class="text-slate-500 mt-1">예상 재고</div>` + cands.map(p => stockRadio(p)).join('') : '')
+            + hkSearchBox(name, onpick)
+            + radio(0, '<b class="text-rose-700">맞는 재고가 없어요 → (킵) 빼고 사입</b>')
+            + (r.hkKeep ? hkUseNote(r) + hkShortNote(r) : '') + '</div>';
     }
-    if (g.grade === 'diff') {
-        const c = g.candidates[0];
-        return `<div class="text-slate-500">${c ? '맡긴 재고 ' + hkStockLabel(c.product, c.reason) : ''}<div class="mt-0.5">컬러·사이즈가 달라서 재고를 쓰지 않아요 → 사입</div></div>` + (onpick && !ask ? hkSearchBox(name, onpick) : '');
+    if (r.hkC2 && onpick) {
+        const box = r.hkAsk2 ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200';
+        return `<div class="px-2 py-1.5 rounded-lg border ${box} text-[11px]"><b class="text-indigo-800">📦 ${HK_ASK2_TEXT}</b><div class="text-slate-600">재고를 사용하고 상품명 앞에 (킵)을 표시할까요?</div>`
+            + (g.grade === 'check' ? '<div class="text-slate-500 mt-1">이름이 조금 달라요. 맞는 재고를 골라 주세요</div>' : '')
+            + cands.map(p => stockRadio(p, g.grade === 'sure' ? '예, 이 재고 사용 (킵) 넣기' : '')).join('')
+            + (r.pickId > 0 && !cands.some(p => p.id === r.pickId) && r.hkProduct ? stockRadio(r.hkProduct, '직접 찾은 재고') : '')
+            + radio(0, '아니요, 사입으로 보내기')
+            + hkSearchBox(name, onpick, true)
+            + (r.hkKeep ? hkUseNote(r) + hkShortNote(r) : '') + '</div>';
     }
-    const which = r.hkProduct ? `<div class="mt-1">${hkStockLabel(r.hkProduct)}</div>` : '';
-    if (r.hkKeep === 'seller') return '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[11px] font-bold whitespace-nowrap">셀러가 적음 · 그대로</span>' + which
-        + (r.hkShort ? `<div class="text-[11px] text-amber-700 font-bold">재고가 모자라요 → 모자란 ${r.hkShort}개는 사입해서 함께 출고</div>` : '');
-    if (ask) return r.hkProduct ? `<div class="text-slate-500">맡긴 재고</div>${which}` : '';
-    const sb = onpick ? hkSearchBox(name, onpick) : '';
-    if (!r.hkProduct) return '<span class="text-slate-400 whitespace-nowrap">상품관리에 없음</span>' + sb;
-    if (r.hkStock <= 0) return '<span class="text-slate-400">재고 없음</span>' + which + sb;
-    if (r.hkUsedUp) return `<span class="text-slate-500">재고 ${r.hkStock}개는 먼저 적은 줄·먼저 접수한 (킵) 주문이 써요 → 사입</span>`;
-    const stockTxt = r.hkLeft < r.hkStock ? `남은 재고 ${r.hkLeft}` : `재고 ${r.hkStock}`;
-    const box = `<label class="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"><input type="checkbox" ${r.hkKeep ? 'checked' : ''} onchange="${onchange}" class="w-4 h-4"> <span class="text-emerald-700 font-bold">${stockTxt}</span>${r.hkKeep === 'auto' ? ' <span class="px-1 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">자동</span>' : ''}</label>`;
-    if (r.hkShort) return `${box}${which}<div class="text-[11px] text-amber-700 font-bold">재고가 모자라요 → 모자란 ${r.hkShort}개는 사입해서 함께 출고</div>`;
-    return box + which;
+    if (r.hkKeep && r.hkProduct) return `<div class="text-[11px]"><b class="text-emerald-700">재고에서 출고</b>${r.hkKeep === 'seller' && HK_KEEP.test(r.product || '') ? ' <span class="text-slate-400">· 적으신 (킵) 그대로</span>' : ''}<div class="mt-0.5">${hkStockLabel(r.hkProduct)}</div>${hkUseNote(r)}${hkShortNote(r)}</div>`;
+    if (r.hkKeep) return '<span class="text-[11px] text-slate-500">적으신 (킵) 그대로</span>';
+    // 그 외(재고 없음): 표시 없이 사입. 필요하면 재고를 찾아 고를 수 있게
+    return onpick ? hkSearchBox(name, onpick, true) : '';
 };
 const hkHapCell = (r, onchange) => {
     if (r.hkSellerHap) return '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[11px] font-bold whitespace-nowrap">셀러가 적음 · 그대로</span>';
@@ -303,10 +314,11 @@ async function hkExcelConfirm(batch, excelRows) {
 }
 function hkExcelRender() {
     const rows = hkAllocate(hkExcel.rows);
-    const autoN = rows.filter(r => r.hkKeep === 'auto').length;
-    const checkN = rows.filter(r => r.hkGrade && r.hkGrade.grade === 'check' && !r.pickId && !r.hkAsk && !r.hkDrop && !r.hkForce).length;
+    const ask2N = rows.filter(r => r.hkAsk2).length;
+    const sureN = rows.filter(r => r.hkAsk2 && r.hkGrade && r.hkGrade.grade === 'sure').length;
     const askHap = rows.filter(r => !r.hkSellerHap && r.hkGroupSize > 1 && !r.hap).length;
     const askN = rows.filter(r => r.hkAsk).length;
+    const leftN = askN + ask2N;
     const tr = rows.map((r, i) => `<tr class="border-b border-slate-100 align-top">
         <td class="px-2 py-2 text-slate-400">${r.excelRow}</td>
         <td class="px-2 py-2 font-bold whitespace-nowrap">${aiEsc(r.recipient)}</td>
@@ -323,10 +335,10 @@ function hkExcelRender() {
                 <p class="text-xs text-slate-500">총 ${rows.length}건 · 상품명에 이미 적은 (합)·(킵)은 두 번 붙이지 않아요. 적으신 (킵)에 맞는 재고가 없으면 여쭤봐요.</p></div>
                 <button onclick="hkExcelClose(false)" class="text-slate-400 hover:text-slate-700 text-xl px-2">×</button>
             </div>
-            ${checkN ? `<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">🟡 <b>확인 필요 ${checkN}건</b>은 맡긴 재고가 맞는지 직접 골라 주세요. 고르지 않으면 재고를 쓰지 않고 사입합니다.</p>` : ''}
-            ${askN ? `<p class="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">⚠️ 상품명에 (킵)을 적으셨지만 <b>${HK_ASK_TEXT} (${askN}건)</b> 맞는 재고를 골라 (킵)을 남기거나, 맞는 재고가 없으면 (킵)을 빼 주세요. 다 고르셔야 접수할 수 있어요.</p>` : ''}
-            ${autoN ? `<p class="text-xs text-indigo-800 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2">📦 맡긴 재고가 있는 상품 <b>${autoN}건은 (킵)으로 바꿨어요</b>. 재고에서 먼저 출고됩니다. 재고로 보내지 않을 주문만 체크를 빼 주세요.</p>` : ''}
+            ${askN ? `<p class="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">⚠️ 상품명에 (킵)을 적으셨지만 <b>${HK_ASK_TEXT} (${askN}건)</b> 맞는 재고를 골라 (킵)을 남기거나, 맞는 재고가 없으면 (킵)을 빼 주세요.</p>` : ''}
+            ${ask2N ? `<div class="text-xs text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2"><span class="flex-1">📦 (킵)을 적지 않았지만 <b>${HK_ASK2_TEXT} (${ask2N}건)</b> 재고를 사용하고 (킵)을 표시할지 골라 주세요.</span>${sureN ? `<button onclick="hkExcelSet(0, 'keepall', true)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg whitespace-nowrap">재고 있는 ${sureN}건 모두 (킵)으로</button>` : ''}</div>` : ''}
             ${askHap ? `<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">같은 받는분 주문인데 (합)이 없는 줄이 ${askHap}건 있어요. <b>부분출고 없이 모두 모아서 한 번에 보내길 원할 때만</b> (합)에 체크해 주세요.</p>` : ''}
+            ${hkUsageBox()}
             <div class="overflow-x-auto border border-slate-200 rounded-lg">
                 <table class="w-full text-xs">
                     <thead class="bg-slate-50 text-slate-500"><tr>
@@ -338,19 +350,19 @@ function hkExcelRender() {
             </div>
             <div class="flex justify-end gap-2">
                 <button onclick="hkExcelClose(false)" class="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 text-sm font-bold rounded-lg">취소</button>
-                <button id="hk-excel-ok" onclick="hkExcelClose(true)" ${askN ? 'disabled' : ''} class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-sm font-bold rounded-lg shadow">${askN ? `(킵) 확인 ${askN}건 남음` : `이대로 주문접수 (${rows.length}건)`}</button>
+                <button id="hk-excel-ok" onclick="hkExcelClose(true)" ${leftN ? 'disabled' : ''} class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-sm font-bold rounded-lg shadow">${leftN ? `재고 확인 ${leftN}건 남음` : `이대로 주문접수 (${rows.length}건)`}</button>
             </div>
         </div>`;
 }
 function hkExcelSet(i, field, on) {
     const r = hkExcel.rows[i];
     if (field === 'hap') hkExcel.rows.forEach(x => { if (x.hkGroup === r.hkGroup && !x.hkSellerHap) x.hap = on; });
-    else if (field === 'pick') { r.pickId = Number(on) || 0; r.pickMemo = false; r.keepOff = false; hkMemoSet(hkStrip(r.product), r.hkGrade, r.pickId); }
-    else r.keepOff = !on;
+    else if (field === 'pick') { r.pickId = Number(on) || 0; r.pickMemo = false; hkMemoSet(hkStrip(r.product), r.hkGrade, r.pickId); }
+    else if (field === 'keepall') hkExcel.rows.forEach(x => { if (x.hkAsk2 && x.hkGrade && x.hkGrade.grade === 'sure') x.pickId = x.hkGrade.product.id; });
     hkExcelRender();
 }
 function hkExcelClose(ok) {
-    if (ok && hkExcel.rows.some(r => r.hkAsk)) return;
+    if (ok && hkExcel.rows.some(r => r.hkAsk || r.hkAsk2)) return;
     const modal = document.getElementById('hk-excel-modal');
     modal.classList.add('hidden');
     modal.classList.remove('flex');
@@ -363,8 +375,8 @@ function hkExcelClose(ok) {
 // ---------------------------------------------------------------------
 // 단건 접수: 상품명 아래 체크칸 2개 + 접수될 상품명 미리보기
 // ---------------------------------------------------------------------
-let hkSingle = { keepTouched: false, timer: null, row: null, pickId: 0, pickFor: '' };
-function hkSinglePick(id) { hkSingle.pickId = Number(id) || 0; hkSingle.keepTouched = false; if (hkSingle.row) hkMemoSet(hkStrip(hkSingle.row.product), hkSingle.row.hkGrade, hkSingle.pickId); hkSingleUpdate(); }
+let hkSingle = { timer: null, row: null, pickId: undefined, pickFor: '' };
+function hkSinglePick(id) { hkSingle.pickId = Number(id) || 0; if (hkSingle.row) hkMemoSet(hkStrip(hkSingle.row.product), hkSingle.row.hkGrade, hkSingle.pickId); hkSingleUpdate(); }
 function hkSingleInit() {
     const ids = ['so-product', 'so-wholesale-company', 'so-wholesale-product', 'so-recipient', 'so-phone'];
     ids.forEach(id => {
@@ -380,13 +392,13 @@ function hkSingleSoon() {
     clearTimeout(hkSingle.timer); hkSingle.timer = setTimeout(hkSingleUpdate, 250);
 }
 function hkSingleReset() {
-    hkSingle.keepTouched = false; hkSingle.sig = null; Object.keys(hkSearchQ).forEach(k => { hkSearchQ[k] = ''; });
+    hkSingle.pickId = undefined; hkSingle.pickFor = ''; hkSingle.sig = null; Object.keys(hkSearchQ).forEach(k => { hkSearchQ[k] = ''; });
     const hap = document.getElementById('so-hk-hap'), keep = document.getElementById('so-hk-keep');
     if (hap) hap.checked = false;
     if (keep) keep.checked = false;
     hkSingleUpdate();
 }
-function hkSingleKeepClick() { hkSingle.keepTouched = true; hkSingleUpdate(); }
+function hkSingleKeepClick() { hkSingleUpdate(); }   // (킵) 체크칸은 결과 표시용 (고르기는 아래 칸)
 async function hkSingleUpdate() {
     const box = document.getElementById('so-hk-box');
     if (!box) return;
@@ -400,36 +412,22 @@ async function hkSingleUpdate() {
     hapInfo.textContent = sellerHap ? '상품명에 이미 (합)이 있어요 · 그대로' : '같은 받는분 상품을 모두 모아 한 번에 보내요 (부분출고 안 함)';
     if (product.trim()) await hkEnsureProducts();
     if (hkSingle.pickFor !== product) { hkSingle.pickFor = product; hkSingle.pickId = undefined; }   // 상품명을 고치면 고른 재고는 지움
-    const r = { product, wholesaleCompany: val('so-wholesale-company'), wholesaleProduct: val('so-wholesale-product'), qty: 1, keepOff: hkSingle.keepTouched && !keepEl.checked, pickId: hkSingle.pickId };
+    const r = { product, wholesaleCompany: val('so-wholesale-company'), wholesaleProduct: val('so-wholesale-product'), qty: 1, pickId: hkSingle.pickId };
     if (product.trim()) { hkAllocate([r]); hkSingle.pickId = r.pickId; } else { r.hkKeep = ''; r.hkProduct = null; }
-    keepEl.disabled = sellerKeep;
-    if (r.hkAsk) { keepEl.checked = false; keepInfo.innerHTML = `<span class="text-amber-800 font-bold">(킵)을 적으셨지만 ${HK_ASK_TEXT}</span> 아래에서 골라 주세요`; }
-    else if (r.hkDrop) { keepEl.checked = false; keepInfo.innerHTML = `<span class="text-rose-700 font-bold">(킵)을 빼고 사입으로 접수해요</span> · ${aiEsc(r.hkDrop)}`; }
-    else if (sellerKeep) { keepEl.checked = true; keepInfo.innerHTML = '상품명(또는 도매거래처명 킵건)에 이미 적었어요 · 그대로'; }
-    else if (!r.hkProduct) { if (!hkSingle.keepTouched) keepEl.checked = false; keepInfo.innerHTML = product.trim() ? '상품관리에서 못 찾았어요 · 재고 출고건이면 직접 체크해 주세요' : '맡긴 재고가 있으면 저절로 체크돼요'; }
-    else if (r.hkStock <= 0) { if (!hkSingle.keepTouched) keepEl.checked = false; keepInfo.innerHTML = '이 상품은 맡긴 재고가 없어요'; }
-    else {
-        if (!hkSingle.keepTouched) keepEl.checked = r.hkKeep === 'auto';
-        keepInfo.innerHTML = r.hkUsedUp ? `재고 ${r.hkStock}개는 먼저 접수한 (킵) 주문이 쓰기로 되어 있어요`
-            : `맡긴 재고 <b class="text-emerald-700">${r.hkStock}개</b>가 있어서 재고에서 먼저 나가요${keepEl.checked && !hkSingle.keepTouched ? ' <span class="px-1 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">자동</span>' : ''}`;
-    }
-    // 재고 일치 표시 + 확인 필요면 재고 고르기
+    // (킵) 체크칸은 결과만 보여 줌 (고르기는 아래 칸에서)
+    keepEl.disabled = true;
+    keepEl.checked = !!r.hkKeep;
+    keepInfo.innerHTML = !product.trim() ? '맡긴 재고가 있으면 알려 드려요'
+        : r.hkAsk ? `<span class="text-amber-800 font-bold">(킵)을 적으셨지만 ${HK_ASK_TEXT}</span> 아래에서 골라 주세요`
+        : r.hkDrop ? '<span class="text-rose-700 font-bold">(킵)을 빼고 사입으로 접수해요</span>'
+        : r.hkAsk2 ? `<span class="text-indigo-800 font-bold">${HK_ASK2_TEXT}</span> 재고를 사용할지 아래에서 골라 주세요`
+        : r.hkKeep ? '<span class="text-emerald-700 font-bold">재고에서 출고해요</span>' + (r.hkKeep === 'seller' && HK_KEEP.test(product) ? ' · 적으신 (킵) 그대로' : ' · 상품명 앞에 (킵)을 넣어요') + (r.hkProduct ? ` · 남은 재고 ${r.hkLeft}개 → ${Math.max(0, r.hkLeft - 1)}개` : '')
+        : '맡긴 재고 없음 · 사입으로 접수해요';
     hkSingle.row = r;
     let gbox = document.getElementById('so-hk-grade');
     if (!gbox) { gbox = document.createElement('div'); gbox.id = 'so-hk-grade'; gbox.className = 'text-xs'; document.getElementById('so-hk-preview').before(gbox); }
-    const g = product.trim() ? r.hkGrade : null;
-    const askState = product.trim() && (r.hkAsk || r.hkDrop || r.hkForce);
-    gbox.innerHTML = askState && (!g.grade || g.grade === 'sure') ? `<div class="p-2 rounded-lg border border-amber-200 bg-amber-50">${hkGradeBadge(r)}${hkKeepCell(r, '', 'hkSinglePick(this.value)', 'single')}</div>`
-        : !g || !g.grade ? (product.trim() ? `<div class="p-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-500">맡긴 재고에서 못 찾았어요. 재고 출고건이면 찾아서 골라 주세요.${hkSearchBox('single', 'hkSinglePick(this.value)')}</div>` : '') : g.grade === 'sure' ? (r.hkProduct ? `<div class="p-2 rounded-lg border border-emerald-100 bg-emerald-50/50">${hkGradeBadge(r)}${hkStockLabel(r.hkProduct)}</div>` : '')
-        : `<div class="p-2 rounded-lg border ${g.grade === 'check' ? 'border-amber-200 bg-amber-50' : 'border-rose-100 bg-rose-50/50'}">${hkGradeBadge(r)}${hkKeepCell(r, '', 'hkSinglePick(this.value)', 'single')}</div>`;
-    if (g && g.grade === 'check' && !sellerKeep && !r.hkDrop) {
-        keepEl.disabled = !r.hkProduct;
-        if (!r.hkProduct) { keepEl.checked = false; keepInfo.innerHTML = '아래에서 맡긴 재고를 골라 주시면 재고에서 나가요'; }
-    } else if (g && g.grade === 'diff' && !sellerKeep && !r.hkDrop) {
-        if (!hkSingle.keepTouched) keepEl.checked = false;
-        keepInfo.innerHTML = '맡긴 재고와 컬러·사이즈가 달라요 · 재고 출고건이 맞으면 직접 체크해 주세요';
-    }
+    gbox.innerHTML = product.trim() ? hkGradeBadge(r) + hkKeepCell(r, '', 'hkSinglePick(this.value)', 'single') : '';
     document.getElementById('so-hk-preview').innerHTML = product.trim() ? '접수될 상품명: ' + hkBadges(hkSingleProduct()) : '';
 }
-const hkSingleProduct = () => hkMark((hkSingle.row && hkSingle.row.hkDrop ? hkUnkeep : String)((document.getElementById('so-product') || {}).value || '') + ((document.getElementById('so-hk-keep') || {}).checked && hkSingle.row && hkSingle.pickId ? hkPickTag(Object.assign({}, hkSingle.row, { hkKeep: 'auto' })) : ''),
-    (document.getElementById('so-hk-hap') || {}).checked, (document.getElementById('so-hk-keep') || {}).checked);
+const hkSingleProduct = () => { const row = hkSingle.row || {}; return hkMark((row.hkDrop ? hkUnkeep : String)((document.getElementById('so-product') || {}).value || '') + hkPickTag(row),
+    (document.getElementById('so-hk-hap') || {}).checked, !!row.hkKeep); };
