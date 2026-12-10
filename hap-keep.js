@@ -197,11 +197,12 @@ function hkSearchList(q, onpick, name) {
     const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return '';
     const stockOf = p => (aiOrder.stock ? aiOrder.stock.get(p.id) || 0 : 0);
-    const text = p => [p.code, p.wholesale_company, p.wholesale_product, p.color, p.size].concat((p.mall_names || []).map(n => n && n.name)).join(' ').toLowerCase();
+    const text = p => [p.code, p.company, p.wholesale_company, p.wholesale_product, p.color, p.size].concat((p.mall_names || []).map(n => n && n.name)).join(' ').toLowerCase();
     const near = v => nameKey(v);
     const hits = (aiOrder.products || []).filter(p => { const t = text(p), t2 = near(t); return words.every(w => t.includes(w) || t2.includes(near(w))); })
-        .sort((a, b) => stockOf(b) - stockOf(a)).slice(0, 8);
-    return hits.length ? hits.map(p => `<button type="button" value="${p.id}" onclick="hkSearchQ['${name}'] = ''; ${onpick}" class="w-full text-left flex items-start gap-1.5 px-2 py-1 mt-1 border border-indigo-200 rounded-lg bg-indigo-50/40 hover:bg-indigo-50"><span class="flex-1">${hkStockLabel(p)}</span><b class="${stockOf(p) > 0 ? 'text-emerald-700' : 'text-slate-400'} whitespace-nowrap">재고 ${stockOf(p)}</b></button>`).join('')
+        .sort((a, b) => stockOf(b) - stockOf(a));
+    // 맞는 것은 모두 보여 줌 (많으면 칸 안에서 위아래로 넘겨 봄)
+    return hits.length ? `<div class="text-[10px] text-slate-400 mt-1">${hits.length}개 찾음 · 재고 많은 순</div><div class="max-h-60 overflow-y-auto">` + hits.map(p => `<button type="button" value="${p.id}" onclick="hkSearchQ['${name}'] = ''; ${onpick}" class="w-full text-left flex items-start gap-1.5 px-2 py-1 mt-1 border border-indigo-200 rounded-lg bg-indigo-50/40 hover:bg-indigo-50"><span class="flex-1">${hkStockLabel(p)}</span><b class="${stockOf(p) > 0 ? 'text-emerald-700' : 'text-slate-400'} whitespace-nowrap">재고 ${stockOf(p)}</b></button>`).join('') + '</div>'
         : '<div class="text-[11px] text-slate-400 mt-1">찾는 재고가 없어요</div>';
 }
 function hkSearch(el) {
