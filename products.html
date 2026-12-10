@@ -57,6 +57,10 @@
                         일괄 엑셀 등록
                         <input id="upload-input" type="file" accept=".xlsx,.xls" onchange="uploadForm(event)" class="hidden">
                     </label>
+                    <label class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-lg shadow-sm cursor-pointer" title="[등록상품 엑셀 다운로드]로 받은 파일을 고쳐서 올리면, 상품코드가 같은 상품의 내용을 한꺼번에 바꿉니다.">
+                        엑셀로 일괄 수정
+                        <input id="bulk-input" type="file" accept=".xlsx,.xls" onchange="uploadBulkEdit(event)" class="hidden">
+                    </label>
                 </div>
                 <button onclick="downloadForm()" class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-lg shadow-sm">엑셀 일괄등록 양식 받기</button>
             </div>
@@ -184,6 +188,33 @@
             <div class="flex gap-2">
                 <button type="button" onclick="closeModal('upload-modal')" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold">취소</button>
                 <button type="button" id="upload-confirm" onclick="confirmUpload()" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-lg text-xs font-bold">등록하기</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 엑셀 일괄 수정 미리보기 (상품코드 기준) -->
+<div id="bulk-modal" class="modal">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col">
+        <div class="flex justify-between items-start p-5 border-b">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">엑셀 일괄 수정 확인</h3>
+                <p id="bulk-info" class="text-xs text-slate-500 mt-0.5"></p>
+                <p class="text-xs text-slate-500 mt-0.5">상품코드가 같은 상품의 내용만 바꿉니다. 상품코드·재고 수량은 그대로이고, 바꾼 내용은 [기록]에 남습니다.</p>
+            </div>
+            <button type="button" onclick="closeModal('bulk-modal')" class="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
+        </div>
+        <div class="overflow-auto flex-1 p-5">
+            <table class="w-full text-left text-xs">
+                <thead class="text-slate-500 border-b"><tr><th class="p-2">상품코드</th><th class="p-2 admin-only hidden">거래처명</th><th class="p-2">항목</th><th class="p-2">지금</th><th class="p-2">바꿀 내용</th></tr></thead>
+                <tbody id="bulk-list" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+        <div class="p-5 border-t flex justify-between items-center gap-2">
+            <span id="bulk-status" class="text-xs text-indigo-600 font-bold"></span>
+            <div class="flex gap-2">
+                <button type="button" onclick="closeModal('bulk-modal')" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold">취소</button>
+                <button type="button" id="bulk-confirm" onclick="confirmBulkEdit()" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-lg text-xs font-bold">수정하기</button>
             </div>
         </div>
     </div>
@@ -649,6 +680,7 @@
             ['· 플랫폼마다 쇼핑몰상품명이 다르면, 같은 도매업체명·도매상품명·컬러·사이즈를 한 줄 더 적고 플랫폼과 상품명만 바꿔주세요. (예시 1·2번 줄)'],
             ['· 상품코드는 적지 않습니다. 등록하면 시스템이 순서대로 자동으로 붙입니다.'],
             ['· 이미 등록된 상품에 플랫폼 상품명을 더하려면, 그 상품과 같은 도매업체명·도매상품명·컬러·사이즈를 적고 플랫폼과 상품명을 적어주세요.'],
+            ['· 이미 등록된 상품의 도매업체명·도매상품명·컬러·사이즈·쇼핑몰상품명을 고치려면, [등록상품 엑셀 다운로드]로 받은 파일을 고쳐서 [엑셀로 일괄 수정]으로 올려주세요. (상품코드가 같은 상품을 찾아 바꿉니다)'],
             ['· 예시 줄은 지우고 작성해주세요.'],
         ];
         const ws2 = XLSX.utils.aoa_to_sheet(guide);
@@ -772,10 +804,142 @@
         }
     }
 
+    // -----------------------------------------------------------------
+    // 엑셀로 일괄 수정: [등록상품 엑셀 다운로드]로 받은 파일을 고쳐서 올리면
+    // 상품코드가 같은 상품의 내용을 바꿉니다. (새 상품은 만들지 않음. 상품코드·재고는 그대로)
+    // · 도매업체명·도매상품명·컬러·사이즈·쇼핑몰상품명: 파일에 적힌 그대로 맞춥니다. (빈칸이면 비움)
+    // · 판매가·도매가·메모: 빈칸이면 그대로 둡니다.
+    // · 파일에 없는 칸, 파일에 없는 상품은 건드리지 않습니다. 거래처명은 바꾸지 않습니다.
+    // -----------------------------------------------------------------
+    let bulk = null;                // 일괄 수정 대기 { edits: [{ product, row, changes }], same, skipped }
+    function uploadBulkEdit(event) {
+        const file = event.target.files[0];
+        event.target.value = '';
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = evt => {
+            let rows;
+            try {
+                const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+                const name = wb.SheetNames.includes('상품등록') ? '상품등록' : wb.SheetNames[0];
+                rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
+            } catch (e) { alert('엑셀 파일을 읽지 못했습니다.\n\n' + e.message); return; }
+            const header = (rows[0] || []).map(h => String(h).replace(/\s+/g, ''));
+            const idx = {};
+            FORM_COLS.forEach(c => { idx[c.key] = header.indexOf(c.label); });
+            idx.code = header.findIndex(h => h === CODE_COL.label || h === '상품코드');
+            if (idx.code < 0) {
+                alert('첫 줄에 "상품코드(자동)" 머리글이 있어야 합니다.\n[등록상품 엑셀 다운로드]로 받은 파일을 고쳐서 올려주세요.');
+                return;
+            }
+            const has = k => idx[k] >= 0;
+            const cell = (r, k) => (has(k) ? String(r[idx[k]] ?? '').trim() : '');
+            const byCode = new Map(products.filter(p => !p.deleted_at).map(p => [String(p.code).toUpperCase(), p]));
+            const groups = new Map(), skipped = [];
+            rows.slice(1).forEach((r, i) => {
+                if (!r.some(v => String(v).trim())) return;
+                const line = i + 2;
+                const code = cell(r, 'code').toUpperCase();
+                if (!code) { skipped.push({ line, reason: '상품코드 없음' }); return; }
+                const product = byCode.get(code);
+                if (!product) { skipped.push({ line, reason: `${code}: 등록된 상품이 아닙니다 (삭제됐거나 없는 코드)` }); return; }
+                if (isAdmin && has('company') && cell(r, 'company') && norm(COMPANY_UNIFY.main(cell(r, 'company'))) !== norm(product.company)) {
+                    skipped.push({ line, reason: `${code}: 거래처명이 다릅니다 (등록: ${product.company} / 파일: ${cell(r, 'company')})` }); return;
+                }
+                if (!groups.has(code)) groups.set(code, { product, line, first: r, names: [] });
+                const g = groups.get(code);
+                const n = { platform: cell(r, 'platform'), name: cell(r, 'name') };
+                if (n.name && !g.names.some(x => x.platform === n.platform && x.name === n.name)) g.names.push(n);
+            });
+            const edits = [];
+            let same = 0;
+            for (const g of groups.values()) {
+                const p = g.product, row = {}, changes = [];
+                const set = (f, v, before, after) => { row[f] = v; changes.push({ label: FIELD_LABELS[f], before, after }); };
+                for (const f of ['wholesale_company', 'wholesale_product', 'color', 'size']) {
+                    if (!has(f)) continue;
+                    const v = cell(g.first, f);
+                    if (v !== String(p[f] ?? '')) set(f, v, p[f], v);
+                }
+                if (('wholesale_company' in row && !row.wholesale_company) || ('wholesale_product' in row && !row.wholesale_product)) {
+                    skipped.push({ line: g.line, reason: `${p.code}: 도매업체명·도매상품명은 비울 수 없습니다` }); continue;
+                }
+                if (has('memo') && cell(g.first, 'memo') && cell(g.first, 'memo') !== String(p.memo ?? '')) set('memo', cell(g.first, 'memo'), p.memo, cell(g.first, 'memo'));
+                let badPrice = '';
+                if (hasPriceCols()) for (const f of ['sale_price', 'wholesale_price']) {
+                    if (!has(f)) continue;
+                    const v = parsePrice(cell(g.first, f));
+                    if (Number.isNaN(v)) badPrice = FIELD_LABELS[f];
+                    else if (v != null && v !== p[f]) set(f, v, priceText(p[f]), priceText(v));
+                }
+                if (badPrice) { skipped.push({ line: g.line, reason: `${p.code}: ${badPrice}는 숫자로 적어주세요` }); continue; }
+                if (has('name')) {
+                    const old = (p.mall_names || []).map(n => ({ platform: String(n.platform ?? '').trim(), name: String(n.name ?? '').trim() }));
+                    const sameNames = old.length === g.names.length && old.every((n, i) => n.platform === g.names[i].platform && n.name === g.names[i].name);
+                    if (!sameNames) set('mall_names', g.names, namesText(p.mall_names), namesText(g.names));
+                }
+                if (changes.length) edits.push({ product: p, row, changes, line: g.line }); else same++;
+            }
+            // 고친 뒤에 다른 상품과 겹치면(같은 거래처·도매업체명·도매상품명·컬러·사이즈) 그 상품은 건너뜁니다.
+            const keyAfter = new Map();
+            const editOf = new Map(edits.map(e => [e.product.id, e]));
+            products.filter(p => !p.deleted_at).forEach(p => {
+                const k = itemKey({ ...p, ...(editOf.get(p.id)?.row || {}) });
+                if (!keyAfter.has(k)) keyAfter.set(k, []);
+                keyAfter.get(k).push(p);
+            });
+            const clash = new Map();
+            for (const list of keyAfter.values()) if (list.length > 1) list.forEach(p => clash.set(p.id, list.filter(o => o !== p).map(o => o.code).join(', ')));
+            const okEdits = edits.filter(e => {
+                if (!clash.has(e.product.id)) return true;
+                skipped.push({ line: e.line, reason: `${e.product.code}: 이렇게 고치면 ${clash.get(e.product.id)} 와(과) 같은 상품이 됩니다` });
+                return false;
+            });
+            bulk = { edits: okEdits, same, skipped };
+            renderBulk(file.name);
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function renderBulk(fileName) {
+        const b = bulk;
+        document.getElementById('bulk-info').textContent =
+            `${fileName} · 수정할 상품 ${b.edits.length}개 · 이미 같은 내용 ${b.same}개` + (b.skipped.length ? ` · 건너뜀 ${b.skipped.length}줄` : '');
+        const cols = isAdmin ? 5 : 4;
+        document.getElementById('bulk-list').innerHTML =
+            b.edits.map(e => e.changes.map((c, i) => `<tr>${i ? '' : `<td class="p-2 font-bold text-indigo-600 whitespace-nowrap align-top" rowspan="${e.changes.length}">${esc(e.product.code)}</td>${isAdmin ? `<td class="p-2 align-top" rowspan="${e.changes.length}">${esc(e.product.company)}</td>` : ''}`}<td class="p-2 whitespace-nowrap text-slate-500">${esc(c.label)}</td><td class="p-2 text-slate-400">${esc(c.before) || '(빈칸)'}</td><td class="p-2 font-bold text-slate-900">${esc(c.after) || '(빈칸)'}</td></tr>`).join('')).join('')
+            + b.skipped.map(s => `<tr class="text-slate-400"><td class="p-2 whitespace-nowrap">건너뜀</td><td class="p-2" colspan="${cols - 1}">${s.line}번째 줄 · ${esc(s.reason)}</td></tr>`).join('')
+            || `<tr><td colspan="${cols}" class="p-6 text-center text-slate-400">바꿀 내용이 없습니다. 이미 파일과 같습니다.</td></tr>`;
+        document.getElementById('bulk-confirm').disabled = !b.edits.length;
+        document.getElementById('bulk-status').textContent = '';
+        showModal('bulk-modal');
+    }
+
+    async function confirmBulkEdit() {
+        const b = bulk;
+        if (!b || !b.edits.length) return;
+        if (!confirm(`상품 ${b.edits.length}개의 내용을 엑셀대로 바꿉니다.\n(상품코드·재고 수량은 그대로입니다)`)) return;
+        const btn = document.getElementById('bulk-confirm');
+        const status = document.getElementById('bulk-status');
+        btn.disabled = true;
+        const failed = [];
+        let done = 0;
+        for (const e of b.edits) {
+            status.textContent = `수정 중... ${done + failed.length}/${b.edits.length}`;
+            const { error } = await client.from('products').update(e.row).eq('id', e.product.id);
+            if (error) failed.push(`${e.product.code}: ${errorMessage(error).split('\n')[0]}`); else done++;
+        }
+        status.textContent = '';
+        btn.disabled = false;
+        closeModal('bulk-modal');
+        await loadProducts();
+        alert(`수정했습니다. ${done}개 상품` + (failed.length ? `\n\n수정하지 못한 상품 ${failed.length}개:\n${failed.slice(0, 15).join('\n')}${failed.length > 15 ? '\n...' : ''}` : ''));
+    }
+
     function downloadList() {
         const list = filtered();
         if (!list.length) { alert('다운로드할 상품이 없습니다.'); return; }
-        // 다운로드 목록에는 확인용으로 상품코드(자동)를 보여줍니다. 다시 올려도 이 칸은 읽지 않습니다.
+        // 다운로드 목록에는 상품코드(자동)를 보여줍니다. [일괄 엑셀 등록]은 이 칸을 읽지 않고, [엑셀로 일괄 수정]만 이 칸으로 상품을 찾습니다.
         const cols = formCols();
         cols.splice(isAdmin ? 1 : 0, 0, CODE_COL);
         const rows = [];

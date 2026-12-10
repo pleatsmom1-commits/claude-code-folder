@@ -279,6 +279,51 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   check('no products added by re-upload', tables.products.length === countBefore);
   await page.screenshot({ path: path.join(__dirname, 'out', 'shot-products-admin.png'), fullPage: true });
 
+  // ---------- 2-1. 관리자: [엑셀로 일괄 수정] (상품코드로 찾아 내용만 바꿈) ----------
+  const jeanB = { ...byProd('청바지') }, flowerB = { ...byProd('꽃니트') }, neck = byProd('목걸이'), cozyB = { ...byProd('114') };
+  const bulkPath = path.join(__dirname, 'out', 'products-bulk.xlsx');
+  const bhead = ['거래처명', '상품코드(자동)', '도매업체명', '도매상품명', '컬러', '사이즈', '판매가', '도매가', '플랫폼', '쇼핑몰상품명', '메모'];
+  const bwb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(bwb, XLSX.utils.aoa_to_sheet([bhead,
+    ['가나샵', jeanB.code, '도매C2', '청바지', '블루 S', '', '', '', '', '새 데님 이름', ''],            // 업체·컬러·사이즈·이름 변경, 가격·메모 빈칸은 그대로
+    ['가나샵', flowerB.code, '도매A', '꽃니트', '검정', 'F', '', '', '스마트스토어', '플라워 니트', ''],   // 이름 2개 → 파일의 2줄 그대로 (같음)
+    ['가나샵', flowerB.code, '도매A', '꽃니트', '검정', 'F', '', '', '쿠팡', '플라워 니트 쿠팡', ''],
+    ['다라상회', neck.code, '도매B', 7184, '', '', '9,900', '', '', '', '메모 추가'],                    // 숫자 상품명 + 가격 + 메모
+    ['다른상회', cozyB.code, '도매S', '바꾸면안됨', '검정', 'F', '', '', '', '', ''],                    // 거래처명 다름 → 건너뜀
+    ['가나샵', 'P999999', '도매X', '없는코드', '', '', '', '', '', '', ''],                            // 없는 코드 → 건너뜀 (새 상품 안 만듦)
+  ]), '상품등록');
+  XLSX.writeFile(bwb, bulkPath);
+  const cntBulk = tables.products.length;
+  await page.setInputFiles('#bulk-input', bulkPath); await page.waitForTimeout(800);
+  const binfo = await page.textContent('#bulk-info');
+  check('bulk edit preview counts (edit 2, same 1, skipped 2)', binfo.includes('수정할 상품 2개') && binfo.includes('이미 같은 내용 1개') && binfo.includes('건너뜀 2줄'), binfo);
+  const btext = await page.textContent('#bulk-list');
+  check('bulk edit preview shows before/after', btext.includes(jeanB.code) && btext.includes('도매C2') && btext.includes('새 데님 이름') && btext.includes('거래처명이 다릅니다') && btext.includes('P999999'), btext.slice(0, 300));
+  await page.screenshot({ path: path.join(__dirname, 'out', 'shot-products-bulk.png') });
+  await page.click('#bulk-confirm'); await page.waitForTimeout(1200);
+  const jeanA = tables.products.find(p => p.id === jeanB.id), neckA = tables.products.find(p => p.code === neck.code);
+  check('bulk edit: same code/id, fields replaced', jeanA.code === jeanB.code && jeanA.wholesale_company === '도매C2' && jeanA.color === '블루 S' && jeanA.size === '', JSON.stringify(jeanA));
+  check('bulk edit: mall names replaced (not appended)', jeanA.mall_names.length === 1 && jeanA.mall_names[0].name === '새 데님 이름', JSON.stringify(jeanA.mall_names));
+  check('bulk edit: blank price/memo left as is', jeanA.sale_price === 45000 && jeanA.memo === '시즌 상품', `${jeanA.sale_price}/${jeanA.memo}`);
+  check('bulk edit: numeric name, price, memo applied', neckA.wholesale_product === '7184' && neckA.sale_price === 9900 && neckA.memo === '메모 추가', JSON.stringify(neckA));
+  check('bulk edit: skipped rows untouched, no new product', byProd('114').wholesale_product === '114' && tables.products.length === cntBulk && !byProd('없는코드').id);
+  check('bulk edit done message', lastDialog().includes('수정했습니다. 2개'), lastDialog());
+  // 고치면 다른 상품과 겹치는 경우 → 건너뜀
+  const clashPath = path.join(__dirname, 'out', 'products-bulk-clash.xlsx');
+  const cwb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(cwb, XLSX.utils.aoa_to_sheet([bhead, ['가나샵', jeanB.code, '도매A', '꽃니트', '검정', 'F', '', '', '', '새 데님 이름', '']]), '상품등록');
+  XLSX.writeFile(cwb, clashPath);
+  await page.setInputFiles('#bulk-input', clashPath); await page.waitForTimeout(800);
+  check('bulk edit: clash with another product is skipped', (await page.textContent('#bulk-info')).includes('수정할 상품 0개') && (await page.textContent('#bulk-list')).includes('같은 상품이 됩니다') && await page.isDisabled('#bulk-confirm'), await page.textContent('#bulk-list'));
+  await page.evaluate(() => closeModal('bulk-modal'));
+  // 상품코드 칸이 없는 파일(등록 양식)은 받지 않음
+  await page.setInputFiles('#bulk-input', upPath); await page.waitForTimeout(600);
+  check('bulk edit: file without code column refused', lastDialog().includes('상품코드(자동)'), lastDialog());
+  // 뒤쪽 점검이 쓰는 값으로 되돌림
+  Object.assign(jeanA, { wholesale_company: jeanB.wholesale_company, color: jeanB.color, size: jeanB.size, mall_names: jeanB.mall_names });
+  Object.assign(neckA, { wholesale_product: '목걸이', sale_price: null, memo: '' });
+  await page.goto(PRODUCTS); await page.waitForTimeout(1500);
+
   // ---------- 3. 셀러: [상품관리] 버튼 → 자기 상품만, 삭제는 요청만 ----------
   await page.goto(INDEX); await page.waitForTimeout(800);
   await page.evaluate(() => logout()); await page.waitForTimeout(800);
