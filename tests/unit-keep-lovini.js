@@ -34,4 +34,6 @@ ok(dropped.hkDrop && !dropped.hkAsk && !T.hkFinal(dropped, dropped.product, fals
 ok(rows[3].hkAsk && rows[3].hkGrade.grade !== 'check', '재고 0이고 고를 후보도 없음 → 물어봄 (빼기 / 그대로)', s(rows[3]));
 const forced = one(-1, rows[3].product, '에이러브', '버튼워머폴라');
 ok(forced.hkKeep === 'seller' && forced.hkForce && T.hkFinal(forced, forced.product, false).includes('(킵)'), '[(킵) 그대로 두기]를 고르면 (킵) 유지', s(forced));
+const nk = vm.runInContext('nameKey', ctx);
+ok(nk('골지유넥니트') === nk('골지U넥니트') && nk('골지 브이넥') === nk('골지 V넥'), '유넥 = U넥, 브이넥 = V넥', nk('골지유넥니트') + ' / ' + nk('골지U넥니트'));
 console.log(fail ? `실패 ${fail}건` : '모두 통과'); process.exit(fail ? 1 : 0);
