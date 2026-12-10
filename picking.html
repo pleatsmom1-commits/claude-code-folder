@@ -233,7 +233,7 @@
                 // (킵) 주문이거나, 비슷한 재고 상품 중 재고가 있는 게 있으면 '재고 못 찾음'으로 보여주고 검색해서 연결
                 if (isKeep(o) || m.candidates.some(c => (inv.get(c.id)?.qty_a || 0) > 0)) {
                     keep.push({ o, product: null, qty, candidates: m.candidates, state: 'find',
-                        why: m.candidates.length ? `비슷한 재고 ${m.candidates.length}개 · 어느 것인지 골라주세요` : '주문 상품명으로 재고를 못 찾음' });
+                        why: m.candidates.length ? `확인 필요 · ${m.reason || '비슷한 재고'} (후보 ${m.candidates.length}개) · 어느 것인지 골라주세요` : m.grade === 'diff' ? `다른 상품 · ${m.reason}` : '주문 상품명으로 재고를 못 찾음' });
                 }
                 check.push({ o, candidates: m.candidates });
                 addShort('order|' + norm(o.seller_company) + '|' + norm(o.product) + '|' + norm(o.wholesale_product), {

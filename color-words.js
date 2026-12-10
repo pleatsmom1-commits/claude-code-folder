@@ -149,14 +149,19 @@ function gradeOrderOpt(o) {
     const segs = optText.split('/').map(seg => seg.replace(GRADE_LABEL_RE, '').split(/[,()\[\]|]+/).map(t => t.replace(/\d+\s*개\s*$/, '').trim()).filter(Boolean)).filter(seg => seg.length);
     const withSize = segs.find(seg => seg.some(isOpt) && seg.some(t => !isOpt(t)));
     const known = tokens.find(t => COLOR_KEY.has(gradeColorKey(t)));
+    // "/ 크림 / 2번" 처럼 조각마다 나눠 적은 것: 사이즈 바로 앞 조각, 조각이 하나뿐이면 그 조각
+    const flat = segs.flat(), si = flat.findIndex(isOpt);
+    const beforeSize = si > 0 && !isOpt(flat[si - 1]) ? flat[si - 1] : '';
+    const only = flat.filter(t => !isOpt(t)).length === 1 ? flat.find(t => !isOpt(t)) : '';
+    const color = labeled[0] || (withSize ? withSize.find(t => !isOpt(t)) : '') || beforeSize || known || only || '';
     const sizeToks = tokens.filter(t => gradeIsSize(sizeKey(t)) || GRADE_LEN.has(t));
     return {
-        color: labeled[0] || (withSize ? withSize.find(t => !isOpt(t)) : '') || known || '',
+        color,
         sizeText: sizeToks.join(' ').toUpperCase(),
         hasOpt: tokens.length > 0,
         colorKeys: labeled.concat(parts, words, pairs, tokens).map(gradeColorKey).filter(Boolean),
         // 주문이 컬러를 분명히 적었는지: 색상= 으로 적었거나, 아는 색 이름이 낱말로 있음
-        saysColor: labeled.length > 0 || tokens.some(t => COLOR_KEY.has(gradeColorKey(t))),
+        saysColor: !!color,
         sizes: tokens.map(sizeKey).filter(gradeIsSize),
         lens: tokens.map(t => GRADE_LEN.get(t)).filter(Boolean),
     };
@@ -173,30 +178,50 @@ function stockGrade(o, p, opt) {
     else if (o.wholesale_product && wp && wp === gradeBaseKey(o.wholesale_product)
         && (!o.wholesale_company || colorNorm(p.wholesale_company) === colorNorm(o.wholesale_company))) name = 'exact';
     else if (base.length >= 2 && malls.some(n => { const k = gradeBaseKey(n); return k.length >= 2 && (base.includes(k) || k.includes(base)); })) name = 'similar';
-    if (!name) return { grade: '', name, reason: '' };
     const cs = gradeProductCS(p);
+    // "플라워 니트 검정 F" 처럼 상품명 뒤에 컬러·사이즈를 띄어쓰기로 이어 적은 주문: 뒤에 붙은 낱말이 모두 컬러·사이즈면 같은 상품명으로 봄
+    if (name !== 'exact') {
+        const words = gradeBase(o.product).split(/\s+/).filter(Boolean);
+        const keys = malls.map(gradeBaseKey).concat([wp]).filter(k => k.length >= 2);
+        const want = gradeColorKey(cs.color);
+        const optWord = w => { const k = colorNorm(w); return gradeIsSize(sizeKey(k.replace(/\(.*\)$/, ''))) || GRADE_LEN.has(k) || COLOR_KEY.has(gradeColorKey(w)) || (want && gradeColorKey(w) === want); };
+        for (let i = 1; i < words.length; i++) {
+            if (!keys.includes(gradeBaseKey(words.slice(0, i).join(' ')))) continue;
+            const tail = words.slice(i);
+            if (!tail.every((w, j) => optWord(w) || (want && (gradeColorKey(w + (tail[j + 1] || '')) === want || gradeColorKey((tail[j - 1] || '') + w) === want)))) continue;
+            const full0 = gradeClean(o.product), base0 = gradeBase(o.product);
+            name = 'exact';
+            opt = gradeOrderOpt({ product: words.slice(0, i).join(' ') + ' / ' + tail.join(' ') + full0.slice(full0.indexOf(base0) + base0.length), option: o.option });
+            break;
+        }
+    }
+    if (!name) return { grade: '', name, reason: '' };
     const why = [];
-    let unknown = false, differ = false;
+    let unknown = false, differ = false, fuzzy = false;
     if (cs.color) {
         const want = gradeColorKey(cs.color);
         if (opt.colorKeys.includes(want)) { /* 같음 */ }
+        // "리우리우블랙"처럼 상품명과 컬러가 붙어 있으면 같은지 다른지 알 수 없음 → 사람이 확인
+        else if (opt.colorKeys.some(k => k.length > want.length && k.endsWith(want))) { unknown = true; fuzzy = true; why.push(`컬러 확인 (재고 ${cs.color})`); }
         else if (opt.saysColor) { differ = true; why.push(`컬러 다름 (재고 ${cs.color})`); }
-        else { unknown = true; why.push(opt.hasOpt ? `컬러 확인 (재고 ${cs.color})` : '주문에 컬러·사이즈가 없음'); }
+        else { unknown = true; why.push(opt.hasOpt ? `주문에 컬러가 없음 (재고 ${cs.color})` : '주문에 컬러·사이즈가 없음'); }
     }
     if (cs.sizes.length) {
         if (opt.sizes.some(t => cs.sizes.includes(t))) { /* 같음 */ }
         else if (opt.sizes.length) { differ = true; why.push(`사이즈 다름 (재고 ${cs.size})`); }
-        else { unknown = true; if (opt.hasOpt || !cs.color) why.push(opt.hasOpt ? `사이즈 확인 (재고 ${cs.size})` : '주문에 컬러·사이즈가 없음'); }
+        else if (cs.sizes.length === 1 && cs.sizes[0] === 'free') { /* 프리사이즈 하나뿐인 상품: 주문에 사이즈를 안 적어도 같음 */ }
+        else { unknown = true; why.push(opt.hasOpt ? `주문에 사이즈가 없음 (재고 ${cs.size})` : '주문에 컬러·사이즈가 없음'); }
     } else if (cs.size && opt.hasOpt && !gradeTokens(cs.size).map(colorNorm).some(t => opt.colorKeys.includes(gradeColorKey(t)))) {
-        unknown = true; why.push(`사이즈 확인 (재고 ${cs.size})`);
+        unknown = true; fuzzy = true; why.push(`사이즈 확인 (재고 ${cs.size})`);
     }
     if (cs.lens.length && opt.lens.length && !opt.lens.some(t => cs.lens.includes(t))) { differ = true; why.push(`길이 다름 (재고 ${cs.size})`); }
     if (differ) return { grade: 'diff', name, reason: why.filter(w => /다름/.test(w)).join(' · ') };
     if (name === 'similar') return { grade: 'check', name, reason: ['상품명이 비슷함'].concat(why).join(' · ') };
-    if (!cs.color && !cs.size && opt.hasOpt) return { grade: 'check', name, reason: '재고표에 컬러·사이즈가 없음' };
-    if (unknown) return { grade: 'check', name, reason: why.join(' · '), noOpt: !opt.hasOpt };
+    if (!cs.color && !cs.size && opt.hasOpt) return { grade: 'check', name, reason: '재고표에 컬러·사이즈가 없음', missing: true };
+    if (unknown) return { grade: 'check', name, reason: why.filter((w, i, a) => a.indexOf(w) === i).join(' · '), missing: !fuzzy };
     return { grade: 'sure', name, reason: '' };
 }
+const GRADE_SINGLE_OK = true;
 // 주문 1건 ↔ 그 업체 상품들. 결과: { grade, product(확실할 때만), candidates: [{ product, grade, reason }], reason }
 function stockMatch(o, products) {
     const opt = gradeOrderOpt(o);
@@ -209,9 +234,11 @@ function stockMatch(o, products) {
         if (same.length === 1) return { grade: 'sure', product: same[0].product, candidates: same, reason: '' };
         return { grade: 'check', candidates: sure.concat(check), reason: '같은 조건의 재고가 여러 개' };
     }
-    // 주문에 옵션이 아예 없고, 이름이 똑같은 재고가 하나뿐이면 그 재고
-    const exact = all.filter(x => x.name === 'exact');
-    if (exact.length === 1 && exact[0].noOpt) return { grade: 'sure', product: exact[0].product, candidates: exact, reason: '' };
+    // 주문(또는 재고표)에 컬러·사이즈가 안 적혀 있을 뿐이고, 상품명이 똑같은 재고가 하나뿐이면 그 재고 (예전과 같은 동작).
+    //  false 로 바꾸면 이런 주문도 모두 '확인 필요'로 물어봄
+    const exact = all.filter(x => x.name === 'exact' && x.grade !== 'diff');
+    if (GRADE_SINGLE_OK && exact.length === 1 && exact[0].missing && !check.some(x => x !== exact[0] && x.name === 'exact'))
+        return { grade: 'sure', product: exact[0].product, candidates: exact, reason: '', single: true };
     if (check.length) return { grade: 'check', candidates: check, reason: check.length === 1 ? check[0].reason : '확인이 필요한 재고가 여러 개' };
     if (diff.length) return { grade: 'diff', candidates: diff, reason: diff.length === 1 ? diff[0].reason : '컬러·사이즈가 맞는 재고가 없음' };
     return { grade: '', candidates: [], reason: '' };

@@ -278,24 +278,22 @@ function aiOrderCS(o) {
     return [color || '', size || ''];
 }
 
-function aiMatch(o) {
+// 주문 ↔ 상품관리 상품 일치 등급 (color-words.js 의 stockMatch, 2026-12-10)
+//  { grade: 'sure'|'check'|'diff'|'', product, candidates: [{ product, grade, reason }], reason }
+function aiGrade(o, extra) {
     const list = aiOrder.products || [];
-    if (!list.length) return null;
-    const text = aiNorm(o.mallProduct + ' ' + o.option);
-    const tokens = aiOrderTokens(o);
+    if (!list.length) return { grade: '', candidates: [], reason: '' };
     const code = (String(o.mallProduct + ' ' + o.option).toUpperCase().match(/P\d{6}/) || [])[0];
-    if (code) { const p = list.find(x => x.code === code); if (p) return p; }
-    const narrow = l => {
-        l = l.filter(p => aiVariantOk(p, o, text, tokens));
-        for (const f of ['color', 'size']) { const hit = l.filter(x => { const v = productCS(x)[f]; return v && (f === 'size' ? sizeIn(v, tokens) : colorIn(v, o.mallProduct + ' / ' + o.option)); }); if (hit.length) l = hit; }
-        return l;
-    };
-    for (const s of aiNameSteps(o)) {
-        const l = narrow(s);
-        if (l.length === 1) return l[0];
-        if (l.length > 1) return null;
-    }
-    return null;
+    if (code) { const p = list.find(x => x.code === code); if (p) return { grade: 'sure', product: p, candidates: [{ product: p, grade: 'sure', reason: '' }], reason: '', how: '상품코드' }; }
+    return stockMatch(Object.assign({ product: o.mallProduct, option: o.option }, extra || {}), list);
+}
+// 확실할 때만 그 상품. 확인 필요·다른 상품이면 null (o.grade 에 등급을 남겨 화면에서 보여 줌)
+function aiMatch(o) {
+    const g = aiGrade(o);
+    o.grade = g;
+    if (o.pickId === undefined && typeof hkMemoGet === 'function') { const m = hkMemoGet((o.mallProduct || '') + '/' + (o.option || ''), g); if (m) { o.pickId = m; o.pickMemo = true; } }
+    if (o.pickId) { const p = (aiOrder.products || []).find(x => x.id === o.pickId); if (p) return p; }
+    return g.grade === 'sure' ? g.product : null;
 }
 // 쇼핑몰상품명이 같은 상품들 (컬러·사이즈 상관없이): 똑같은 이름 → 이름이 들어 있음
 function aiNameSteps(o) {
@@ -351,7 +349,7 @@ const aiProductText = o => {
     const base = aiMallText(o);
     const qty = /\d+\s*개\s*$/.test(base) ? '' : ` / ${o.qty}개`;
     // (합)·(킵) 표시는 hap-keep.js 의 hkMark: 이미 있으면 두 번 붙이지 않음
-    return typeof hkMark === 'function' ? hkMark(base + qty, o.combined, !!o.hkKeep) : (o.combined ? '(합)' : '') + base + qty;
+    return typeof hkMark === 'function' ? hkMark(base + qty + (typeof hkPickTag === 'function' ? hkPickTag(o) : ''), o.combined, !!o.hkKeep) : (o.combined ? '(합)' : '') + base + qty;
 };
 const AI_DUP_TEXT = '최근 3일안에 동일한 주문건이 있으니 확인해주세요.';
 const AI_UNKNOWN_TEXT = '도매처명·도매상품명을 모르는 주문은 쇼핑몰상품명과 같게 기록되며, 이로 인한 출고 오류는 책임질 수 없습니다.';
@@ -388,7 +386,7 @@ function aiRender() {
         const prob = aiProblem(o);
         const stock = o.match ? aiOrder.stock.get(o.match.id) : undefined;
         const stockTxt = !o.match ? '' : stock > 0 ? `<span class="text-emerald-700">재고 ${stock}</span>` : '<span class="text-amber-700">재고 없음</span>';
-        const matchTxt = o.match ? `<div class="font-bold text-slate-700">${aiEsc(o.match.code)}</div>${stockTxt}` : '<span class="text-slate-400">상품관리에 없음</span>';
+        const matchTxt = o.match ? `<div class="font-bold text-slate-700">${aiEsc(o.match.code)}</div>${stockTxt}` : (o.grade && o.grade.grade ? '' : '<span class="text-slate-400">상품관리에 없음</span>');
         const combine = o.groupSize > 1
             ? `<label class="flex items-center gap-1 whitespace-nowrap cursor-pointer"><input type="checkbox" ${o.combined ? 'checked' : ''} onchange="aiSetCombined(${i}, this.checked)" class="w-4 h-4"> (합)</label><div class="text-[10px] text-slate-400 whitespace-nowrap">같은 받는분 ${o.groupSize}건</div>`
             : '<span class="text-slate-300">-</span>';
@@ -406,7 +404,7 @@ function aiRender() {
             <td class="px-2 py-2">${input(i, 'wholesaleProduct', o.wholesaleProduct, '도매상품명')}${o.wholesaleUnknown ? '<div class="text-[10px] text-amber-700 mt-0.5">모름 → 쇼핑몰상품명</div>' : ''}</td>
             <td class="px-2 py-2 min-w-[80px]">${matchTxt}</td>
             <td class="px-2 py-2">${combine}</td>
-            <td class="px-2 py-2">${o.removed || typeof hkKeepCell !== 'function' ? '' : hkKeepCell(o, `aiSetKeep(${i}, this.checked)`)}</td>
+            <td class="px-2 py-2 min-w-[220px]">${o.removed || typeof hkKeepCell !== 'function' ? '' : hkGradeBadge(o) + hkKeepCell(o, `aiSetKeep(${i}, this.checked)`, `aiPick(${i}, this.value)`, 'ai' + i)}</td>
             <td class="px-2 py-2 min-w-[90px]">${state}</td>
             <td class="px-2 py-2"><button onclick="aiToggleRow(${i})" class="px-2 py-1 border border-slate-200 rounded text-[11px] font-bold text-slate-600 hover:bg-slate-50 whitespace-nowrap">${o.removed ? '되살리기' : '빼기'}</button></td>
         </tr>`;
@@ -591,6 +589,17 @@ function aiSetCombined(i, on) {
 
 // (킵) 체크를 빼면 그 줄은 재고를 쓰지 않음 (다시 체크하면 재고 배정)
 function aiSetKeep(i, on) { aiOrder.rows[i].keepOff = !on; aiRender(); }
+// 확인 필요 줄에서 셀러가 재고를 직접 고름 (0 = 맡긴 재고가 아님)
+function aiPick(i, id) {
+    const o = aiOrder.rows[i];
+    o.pickId = Number(id) || 0;
+    o.pickMemo = false;
+    o.keepOff = false;
+    if (typeof hkMemoSet === 'function') hkMemoSet((o.mallProduct || '') + '/' + (o.option || ''), o.grade, o.pickId);
+    o.match = aiMatch(o);
+    if (o.match) { o.wholesaleCompany = o.match.wholesale_company; o.wholesaleProduct = baseName(o.match.wholesale_product); }
+    aiRender();
+}
 
 function aiFillUnknownWholesale() {
     aiOrder.rows.forEach(o => {
