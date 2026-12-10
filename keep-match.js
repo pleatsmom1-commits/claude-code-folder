@@ -20,7 +20,6 @@ function keepMatchOrder(o, ctx) {
     if (code) { const p = mine.find(x => x.code === code); if (p) return { product: p, how: '상품코드' }; }
     // 주문에 적힌 컬러·사이즈와 다른 상품은 빼기 (2026-11-30: 상품이 하나뿐이면 블랙/XL 주문도 '블랙 L' 로 잡히던 문제)
     //  사이즈는 글자 통째로 비교 ('XL' 안의 'L' 로 잡히지 않게). 주문에 옵션 글자가 없으면 확인하지 않음
-    const sizeKey = v => { const t = norm(v).replace(/사이즈$/, ''); return /^(free|f|프리|원|one)$/.test(t) ? 'free' : t; };
     const SIZE_RE = SIZE_WORD_RE;   // color-words.js
     const raw = String(o.product || '').replace(/\((합|킵)\)/g, '');
     const hasOpt = /[\/,]/.test(raw.replace(/\/\s*\d+\s*개\s*$/, ''));

@@ -22,6 +22,9 @@
     .qty.changed { border-color: #f59e0b; }
     .qty.changed input { background: #fef3c7; }
     input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+    .seller-note { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 6px; padding: 4px 8px; font-weight: 600; white-space: pre-wrap; word-break: break-all; max-width: 260px; }
+    .note-input { font-size: 12px; line-height: 1.4; }
+    .note-input.note-saved { outline: 2px solid #10b981; }
     /* 휴대폰: 표 대신 상품마다 카드 한 장 */
     @media (max-width: 640px) {
         #inv-table thead { display: none; }
@@ -96,7 +99,7 @@
                             <th class="p-2">도매업체명</th><th class="p-2">도매상품명</th><th class="p-2">컬러</th><th class="p-2">사이즈</th>
                             <th class="p-2">쇼핑몰상품명</th>
                             <th class="p-2 text-center">상품화</th><th class="p-2 text-center">미상품화</th><th class="p-2 text-center">불량</th>
-                            <th class="p-2">위치</th><th class="p-2 text-center">관리</th>
+                            <th class="p-2">위치</th><th class="p-2 min-w-[180px]">메모 <span class="admin-only hidden font-normal text-amber-300">(셀러도 봄)</span></th><th class="p-2 text-center">관리</th>
                         </tr>
                     </thead>
                     <tbody id="list" class="divide-y divide-slate-100"></tbody>
@@ -258,7 +261,7 @@
     }
     const qtyOf = id => {
         const r = inv.get(id);
-        return { a: r ? r.qty_a : 0, b: r ? r.qty_b : 0, defect: r ? r.qty_defect : 0, location: r ? r.location : '', memo: r ? r.memo : '' };
+        return { a: r ? r.qty_a : 0, b: r ? r.qty_b : 0, defect: r ? r.qty_defect : 0, location: r ? r.location : '', memo: r ? r.memo : '', note: r ? (r.seller_note || '') : '' };
     };
 
     // -----------------------------------------------------------------
@@ -390,7 +393,7 @@
             if (status === 'defect' && !q.defect) return false;
             if (company && norm(p.company) !== company) return false;
             if (kw) {
-                const text = norm([p.code, p.company, ...COMPANY_UNIFY.aliasesOf(p.company), p.wholesale_company, p.wholesale_product, p.color, p.size, namesText(p.mall_names), q.location].join('|'));
+                const text = norm([p.code, p.company, ...COMPANY_UNIFY.aliasesOf(p.company), p.wholesale_company, p.wholesale_product, p.color, p.size, namesText(p.mall_names), q.location, q.note].join('|'));
                 if (!text.includes(kw)) return false;
             }
             return true;
@@ -430,12 +433,39 @@
             <button type="button" onclick="bump(${p.id}, '${field}', 1)">+</button></span>`;
     }
 
+    // 관리자 메모 (셀러에게도 보임, 읽기만) — supabase/stock_note.sql
+    function noteCell(p, q) {
+        if (!isAdmin) return q.note ? `<div class="seller-note">📌 ${esc(q.note)}</div>` : '';
+        return `<textarea rows="${q.note ? 2 : 1}" maxlength="500" placeholder="메모 적기 (셀러도 봄)" onfocus="this.rows=3" onblur="this.rows=this.value.trim() ? 2 : 1" onchange="saveNote(${p.id}, this)"
+            class="note-input w-full min-w-[200px] px-2 py-1 border rounded resize-y ${q.note ? 'bg-amber-50 border-amber-300' : 'border-slate-200'}">${esc(q.note)}</textarea>`;
+    }
+
+    async function saveNote(id, el) {
+        const note = el.value.trim();
+        el.disabled = true;
+        const { data, error } = await client.rpc('inventory_set_note', { p_product_id: id, p_note: note });
+        el.disabled = false;
+        if (error) {
+            const r = inv.get(id);
+            el.value = r ? (r.seller_note || '') : '';
+            alert(['PGRST202', '42883', '42703'].includes(error.code)
+                ? '메모 칸 DB 설정이 아직 안 되어 있습니다.\n(관리자: Supabase SQL Editor에서 supabase/stock_note.sql 을 실행해주세요)'
+                : '메모를 저장하지 못했습니다.\n\n' + errorMessage(error));
+            return;
+        }
+        const row = Array.isArray(data) ? data[0] : data;
+        if (row) inv.set(id, { ...(inv.get(id) || {}), ...row });
+        el.classList.toggle('bg-amber-50', !!note); el.classList.toggle('border-amber-300', !!note); el.classList.toggle('border-slate-200', !note);
+        el.classList.add('note-saved');
+        setTimeout(() => el.classList.remove('note-saved'), 1200);
+    }
+
     function renderList() {
         const list = filtered();
         renderStats();
         document.getElementById('summary').textContent = `${fmt(list.length)}개 표시`;
         const tbody = document.getElementById('list');
-        const cols = isAdmin ? 13 : 11;
+        const cols = isAdmin ? 14 : 12;
         if (!list.length) {
             tbody.innerHTML = `<tr><td colspan="${cols}" class="p-8 text-center text-slate-400">${inv.size ? '조건에 맞는 재고가 없습니다.' : '아직 재고가 없습니다.' + (isAdmin ? ' [최종재고 양식 받기]로 받은 엑셀을 채워 [최종재고 엑셀 올리기]로 시작하세요.' : '')}</td></tr>`;
             renderSaveBar();
@@ -462,6 +492,7 @@
                 <td class="p-2 whitespace-nowrap" data-label="위치">${isAdmin
                     ? `<input value="${esc(v.location)}" onchange="setLocation(${p.id}, this.value)" class="w-20 px-2 py-1 border rounded ${pd && pd.location !== q.location ? 'bg-amber-100 border-amber-400' : ''}">`
                     : esc(q.location)}</td>
+                <td class="p-2" data-label="메모">${noteCell(p, q)}</td>
                 <td class="p-2 text-center whitespace-nowrap">
                     ${isAdmin && q.b > 0 && !pd ? `<button onclick="labelDone(${p.id})" class="px-2 py-1 text-[11px] text-emerald-700 hover:bg-emerald-50 rounded font-bold">라벨완료</button>` : ''}
                     <button onclick="openLogs(${p.id})" class="px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-100 rounded font-bold">기록</button>
@@ -883,10 +914,10 @@
     function downloadList() {
         const list = filtered();
         if (!list.length) { alert('다운로드할 재고가 없습니다.'); return; }
-        const header = ['거래처명', '상품코드', '도매업체명', '도매상품명', '컬러', '사이즈', '쇼핑몰상품명', '상품화', '미상품화', '불량', '합계', '재고위치'];
+        const header = ['거래처명', '상품코드', '도매업체명', '도매상품명', '컬러', '사이즈', '쇼핑몰상품명', '상품화', '미상품화', '불량', '합계', '재고위치', '메모'];
         const rows = list.map(p => {
             const q = qtyOf(p.id);
-            return [p.company, p.code, p.wholesale_company, p.wholesale_product, p.color, p.size, namesText(p.mall_names), q.a, q.b, q.defect, q.a + q.b + q.defect, q.location];
+            return [p.company, p.code, p.wholesale_company, p.wholesale_product, p.color, p.size, namesText(p.mall_names), q.a, q.b, q.defect, q.a + q.b + q.defect, q.location, q.note];
         });
         const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
         ws['!cols'] = header.map(h => ({ wch: ['쇼핑몰상품명', '도매상품명'].includes(h) ? 26 : 11 }));
