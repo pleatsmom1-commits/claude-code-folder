@@ -7,7 +7,7 @@ const ctx = { console, window: {}, document: { addEventListener() {}, getElement
   ordersMaster: [], currentUserId: 'x' };
 vm.createContext(ctx);
 vm.runInContext(['color-words.js', 'order-ai.js', 'hap-keep.js'].map(f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n')
-  + ';this.T={aiOrder,hkAllocate,hkFinal}', ctx);
+  + ';this.T={aiOrder,hkAllocate,hkFinal,hkGradeBadge}', ctx);
 const { T } = ctx;
 const P = (id, wc, wp, c, s, n) => ({ id, code: 'P' + String(id).padStart(6, '0'), wholesale_company: wc, wholesale_product: wp, color: c, size: s, mall_names: n ? [{ name: n }] : [] });
 const GL = '[글램핏/직각어깨] 브이넥 슬림핏 골지 니트/그레이/FREE/1';
@@ -35,8 +35,14 @@ ok(picked.hkKeep === 'seller' && !picked.hkAsk && !picked.hkDrop, '셀러가 맞
 const dropped = one(0);
 ok(dropped.hkDrop && !dropped.hkAsk && !T.hkFinal(dropped, dropped.product, false).includes('(킵)'), '셀러가 [(킵) 빼기]를 고르면 (킵) 뺌', s(dropped));
 ok(rows[3].hkAsk && rows[3].hkGrade.grade !== 'check', '재고 0이고 고를 후보도 없음 → 물어봄 (빼기 / 그대로)', s(rows[3]));
-const forced = one(-1, rows[3].product, '에이러브', '버튼워머폴라');
-ok(forced.hkKeep === 'seller' && forced.hkForce && T.hkFinal(forced, forced.product, false).includes('(킵)'), '[(킵) 그대로 두기]를 고르면 (킵) 유지', s(forced));
+// 노랑 2: (킵)을 안 적었는데 재고가 확실히 있음 → 물어봄
+const plain = (pickId) => T.hkAllocate([Object.assign(R('[글램핏/직각어깨] 브이넥 슬림핏 골지 니트/그레이/FREE/1', '베가스', '골지브이넥니트'), { pickId })])[0];
+const q = plain(undefined);
+ok(q.hkAsk2 && !q.hkKeep, '(킵) 안 적고 재고 있음 → "(킵) 넣을까요?" 물어봄', s(q));
+ok(plain(228).hkKeep === 'auto' && !plain(228).hkAsk2, '예 → (킵) 넣음', s(plain(228)));
+ok(!plain(0).hkKeep && !plain(0).hkAsk2, '아니요 → 사입', s(plain(0)));
+const none = T.hkAllocate([R('[따뜻포근] 반폴라/블랙/FREE/1', '에이러브', '버튼워머폴라')])[0];
+ok(!none.hkKeep && !none.hkAsk && !none.hkAsk2 && T.hkGradeBadge(none) === '', '(킵) 안 적고 재고도 없음 → 표시 없이 사입', s(none));
 const near = vm.runInContext('nameNear', ctx);
 ok(near('골지브이넥니트', '골지v넥니트') && near('골지유넥니트', '골지u넥니트') && near('버튼워머폴라', '버튼워머폴라티') && !near('니트', '셔츠') && !near('울와이드팬츠', '린넨셔츠'),
   '1~2글자 다른 이름만 비슷하다고 봄');
