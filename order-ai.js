@@ -383,8 +383,10 @@ function aiRender() {
     }
     const keepN = live.filter(o => o.hkKeep).length;
     // 셀러가 (킵)을 적었는데 맞는 재고가 없는 줄: 셀러가 정할 때까지 접수 안 됨 (hap-keep.js)
-    const askN = live.filter(o => o.hkAsk).length;
-    if (askN && !whyOff) whyOff = `<b>(킵)을 적으셨지만 재고가 없는 제품으로 나오는 주문 ${askN}건이 있어요.</b><br>맞는 재고를 골라 (킵)을 남기거나, 맞는 재고가 없으면 [(킵) 빼고 사입]을 골라 주세요.`;
+    const askN = live.filter(o => o.hkAsk || o.hkAsk2).length;
+    const sureN = live.filter(o => o.hkAsk2 && o.grade && o.grade.grade === 'sure').length;
+    if (askN && !whyOff) whyOff = `<b>재고 확인이 필요한 주문 ${askN}건이 있어요.</b> (킵) 칸의 노란 상자에서 골라 주세요.`
+        + (sureN ? ` <button onclick="aiKeepAll()" class="ml-1 px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded">재고 있는 ${sureN}건 모두 (킵)으로</button>` : '');
     const tr = aiOrder.rows.map((o, i) => {
         const prob = aiProblem(o);
         const stock = o.match ? aiOrder.stock.get(o.match.id) : undefined;
@@ -592,6 +594,11 @@ function aiSetCombined(i, on) {
 
 // (킵) 체크를 빼면 그 줄은 재고를 쓰지 않음 (다시 체크하면 재고 배정)
 function aiSetKeep(i, on) { aiOrder.rows[i].keepOff = !on; aiRender(); }
+// (킵)을 안 적었지만 확실한 재고가 있는 주문을 모두 재고 사용 (킵) 으로
+function aiKeepAll() {
+    aiOrder.rows.forEach(o => { if (!o.removed && o.hkAsk2 && o.grade && o.grade.grade === 'sure') { o.pickId = o.grade.product.id; o.pickMemo = false; o.match = aiMatch(o); } });
+    aiRender();
+}
 // 확인 필요 줄에서 셀러가 재고를 직접 고름 (0 = 맡긴 재고가 아님)
 function aiPick(i, id) {
     const o = aiOrder.rows[i];
@@ -741,7 +748,7 @@ async function aiSubmit() {
     if (!canAddOrders()) { alert('관리자 승인 전이거나 이용이 정지된 계정은 주문을 등록할 수 없습니다.'); return; }
     if (aiOrder.mode !== 'buy' && blockIfShipClosed()) return;
     const live = aiOrder.rows.filter(o => !o.removed);
-    if (aiOrder.mode !== 'buy' && live.some(o => o.hkAsk)) { alert('(킵)을 적으셨지만 재고가 없는 제품으로 나오는 주문이 있어요. 맞는 재고를 고르거나 [(킵) 빼고 사입]을 골라 주세요.'); return; }
+    if (aiOrder.mode !== 'buy' && live.some(o => o.hkAsk || o.hkAsk2)) { alert('재고 확인이 필요한 주문이 있어요. (킵) 칸의 노란 상자에서 재고를 사용할지 골라 주세요.'); return; }
     if (live.some(o => aiProblem(o).length)) { alert('받는분·연락처·주소·쇼핑몰상품명·도매처명·도매상품명 중 빈 칸이 있는 주문은 접수할 수 없어요.'); return; }
     if (!live.length) return;
     const keep = readKeepRequest();

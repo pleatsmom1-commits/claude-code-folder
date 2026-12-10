@@ -211,7 +211,7 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   }
 
   // 연락처 없는 줄 빼기 → 아직 도매처 빈 줄 때문에 막힘
-  await row(2).locator('button').click(); await page.waitForTimeout(100);
+  await row(2).locator('button', { hasText: /^(빼기|되살리기)$/ }).click(); await page.waitForTimeout(100);
   check('after 빼기: still blocked by empty wholesale', await page.isDisabled('#btn-ai-submit'));
   // 니트 머플러: 직접 입력
   await row(1).locator('input[type=text]').nth(0).fill('신평화B'); await row(1).locator('input[type=text]').nth(0).press('Tab'); await page.waitForTimeout(100);
@@ -219,6 +219,9 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   // 가디건: 모름 → 쇼핑몰상품명
   await page.click('button:has-text("빈 도매처 칸을 쇼핑몰상품명으로 채우기")'); await page.waitForTimeout(100);
   check('unknown filled with mall name', (await row(3).locator('input[type=text]').nth(1).inputValue()) === '가디건 / 아이보리' && (await row(3).innerText()).includes('모름'));
+  // 재고가 있는데 (킵)을 안 적은 줄은 셀러가 골라야 함 (2026-12-10) → [재고 있는 주문 모두 (킵)으로]
+  check('stock row asks before submit', await page.isDisabled('#btn-ai-submit') && (await page.innerText('#ai-submit-why')).includes('재고 확인'), await page.innerText('#ai-submit-why').catch(() => ''));
+  await page.click('#ai-submit-why button:has-text("모두 (킵)으로")'); await page.waitForTimeout(150);
   check('now submit enabled (3건)', !(await page.isDisabled('#btn-ai-submit')) && (await page.innerText('#btn-ai-submit')).includes('3건'));
   check('reason box gone when submit enabled', !(await page.isVisible('#ai-submit-why')));
   // (합) 체크: 같은 받는분 2건 함께

@@ -4168,9 +4168,10 @@
                 return;
             }
 
-            // 셀러가 (킵)을 적었는데 맞는 재고가 없으면: 재고를 고르거나 (킵)을 뺄지 먼저 정해야 함 (hap-keep.js)
-            if (typeof hkSingle !== 'undefined' && hkSingle.row && hkSingle.row.hkAsk) {
-                alert('(킵)을 적으셨지만 재고가 없는 제품으로 나옵니다.\n상품명 아래에서 맞는 재고를 고르거나, 맞는 재고가 없으면 [(킵) 빼고 사입]을 골라 주세요.');
+            // 재고 확인(노란 상자)이 남아 있으면 먼저 골라야 접수됨 (hap-keep.js)
+            if (typeof hkSingle !== 'undefined' && hkSingle.row && (hkSingle.row.hkAsk || hkSingle.row.hkAsk2)) {
+                alert(hkSingle.row.hkAsk ? '(킵)을 적으셨지만 재고가 없는 제품으로 나옵니다.\n상품명 아래에서 맞는 재고를 고르거나, 맞는 재고가 없으면 [(킵) 빼고 사입]을 골라 주세요.'
+                    : '밤낮창고에 재고가 있습니다.\n상품명 아래에서 재고를 사용할지([예, 이 재고 사용]) 사입할지([아니요, 사입]) 골라 주세요.');
                 return;
             }
             const newOrder = {
