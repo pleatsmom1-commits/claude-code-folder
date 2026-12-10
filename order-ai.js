@@ -346,7 +346,7 @@ const aiMallText = o => {
     return parts.filter(Boolean).join(' / ');
 };
 const aiProductText = o => {
-    const base = aiMallText(o);
+    const base = o.hkDrop && typeof hkUnkeep === 'function' ? hkUnkeep(aiMallText(o)) : aiMallText(o);
     const qty = /\d+\s*개\s*$/.test(base) ? '' : ` / ${o.qty}개`;
     // (합)·(킵) 표시는 hap-keep.js 의 hkMark: 이미 있으면 두 번 붙이지 않음
     return typeof hkMark === 'function' ? hkMark(base + qty + (typeof hkPickTag === 'function' ? hkPickTag(o) : ''), o.combined, !!o.hkKeep) : (o.combined ? '(합)' : '') + base + qty;
