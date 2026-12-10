@@ -110,6 +110,27 @@ function excelFile() {
   await page.click('#hk-excel-modal button:has-text("취소")'); await page.waitForTimeout(500);
   ok(G.tables.orders.length === n1, '엑셀: [취소] → 접수 안 됨');
 
+  // 4) 재고 일치 등급 (2026-12-10): 확실 / 확인 필요(직접 고름 → 상품코드 붙음 → 기억) / 다른 상품
+  await page.click('#reg-tab-single');
+  const typeP = async t => { await page.fill('#so-product', t); await page.fill('#so-wholesale-company', ''); await page.fill('#so-wholesale-product', ''); await page.waitForTimeout(700); };
+  const gradeT = async () => (await page.locator('#so-hk-grade').innerText().catch(() => '')).replace(/\s+/g, ' ');
+  await typeP('울 와이드 팬츠 / 블랙 / M / 1개');
+  await page.evaluate(() => aiOrder.stock.set(1, 10));   // 앞 단계 (킵) 주문들이 재고 3개를 다 잡아 둠 → 남은 재고가 있게
+  ok((await gradeT()).includes('확실') && (await gradeT()).includes('청평화 가나 · 울PT'), '등급: 상품명·컬러·사이즈 같으면 확실 + 도매처·도매상품명 표시', await gradeT());
+  await typeP('울 와이드 팬츠 / 블랙 / L / 1개');
+  ok((await gradeT()).includes('다른 상품') && (await gradeT()).includes('사이즈 다름') && !(await page.isChecked('#so-hk-keep')), '등급: 사이즈가 다르면 다른 상품 (킵 안 붙음)', await gradeT());
+  await typeP('울 와이드 팬츠 세일 / 블랙 / M / 1개');
+  ok((await gradeT()).includes('확인 필요') && (await gradeT()).includes('상품명이 비슷함') && !(await page.isChecked('#so-hk-keep')), '등급: 상품명이 비슷하기만 하면 확인 필요 (킵 안 붙음)', await gradeT());
+  await page.locator('#so-hk-grade input[type=radio]').first().check(); await page.waitForTimeout(500);
+  ok((await gradeT()).includes('직접 고름') && (await page.isChecked('#so-hk-keep')), '등급: 재고를 고르면 (킵) 체크', await gradeT());
+  ok((await page.locator('#so-hk-preview').innerText()).includes('[P000001]'), '등급: 직접 고른 재고는 접수 상품명에 상품코드가 붙음', await page.locator('#so-hk-preview').innerText());
+  await page.locator('#so-hk-box').screenshot({ path: path.join(OUT, '4_단건_확인필요.png') });
+  await typeP('울 와이드 팬츠 / 블랙 / M / 1개'); await typeP('울 와이드 팬츠 세일 / 블랙 / M / 1개');
+  ok((await gradeT()).includes('지난번에 고른 재고') && (await page.isChecked('#so-hk-keep')), '등급: 한 번 고른 재고는 기억해서 다시 묻지 않음', await gradeT());
+  await page.locator('#so-hk-grade input[type=radio]').last().check(); await page.waitForTimeout(500);
+  ok(!(await page.isChecked('#so-hk-keep')) && !(await page.locator('#so-hk-preview').innerText()).includes('P000001'), '등급: "맡긴 재고가 아니에요"를 고르면 킵·상품코드 없음');
+  await typeP('');
+
   // 휴대폰 화면
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('#reg-tab-single'); await page.fill('#so-product', '울 와이드 팬츠 / 블랙 / 1개'); await page.waitForTimeout(700);

@@ -202,7 +202,7 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   check('o3 출고 가능 x2', /출고 가능.*A-1.*2/.test(await rowText(3)));
   check('k1 재고 없음 (먼저 들어온 주문이 씀)', /재고 없음.*먼저 들어온 주문이 씀/.test(await rowText(11)), await rowText(11));
   check('k2 재고 못 찾음', /재고 못 찾음/.test(await rowText(12)));
-  check('o6 (no 킵, 후보 2개 재고 있음) 재고 못 찾음', /재고 못 찾음.*비슷한 재고 2개/.test(await rowText(6)), await rowText(6));
+  check('o6 (no 킵, 후보 2개 재고 있음) 재고 못 찾음', /재고 못 찾음.*확인 필요.*후보 2개/.test(await rowText(6)), await rowText(6));
   check('non-킵 orders without stock (o2,o4,o5) not in table', !(await flat('#pick-list')).match(/받는2 |받는4 |받는5 /));
   check('only 출고 가능 rows have checkbox', (await page.locator('.pick-check').count()) === 2);
   let buy = (await page.locator('#buy-list').textContent()).replace(/\s+/g, ' ');

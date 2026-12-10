@@ -7976,7 +7976,7 @@
         const KEEP_STOCK_WIDTHS = [30, 12, 14, 26, 10, 10, 10, 12];
         function keepStockCols(o, ctx) {
             const m = keepMatchOrder(o, ctx), p = m.product;
-            if (!p) return [m.candidates && m.candidates.length ? `재고 후보 ${m.candidates.length}개 · 재고출고 화면에서 골라주세요` : '재고 못 찾음 · 재고출고 화면에서 검색해 연결', '', '', '', '', '', '', ''];
+            if (!p) return [m.candidates && m.candidates.length ? `확인 필요 · ${m.reason || ''} · 재고 후보 ${m.candidates.length}개 · 재고출고 화면에서 골라주세요` : m.grade === 'diff' ? `다른 상품 · ${m.reason} · 재고출고 화면에서 확인` : '재고 못 찾음 · 재고출고 화면에서 검색해 연결', '', '', '', '', '', '', ''];
             const i = ctx.inv.get(p.id);
             return [m.how === '지정' ? '⚠ 주문 상품명과 재고 이름 다름 (직접 연결)' : '', p.code || '', p.wholesale_company || '', p.wholesale_product || '', p.color || '', p.size || '', i?.location || '', i ? i.qty_a : 0];
         }
