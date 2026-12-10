@@ -53,6 +53,11 @@ function excelFile() {
   // 셀러가 이미 (킵) 적으면 그대로
   await page.fill('#so-product', '(킵)울 와이드 팬츠 / 블랙 / 1개'); await page.waitForTimeout(600);
   ok(await page.isDisabled('#so-hk-keep') && (await page.innerText('#so-hk-preview')).match(/\(킵\)/g).length === 1, '단건: 이미 적은 (킵)은 한 번만');
+  // 셀러가 (킵)을 적었어도 컬러가 다른 재고뿐이면 (킵)을 뺌 (2026-12-10)
+  await page.fill('#so-product', '(킵)울 와이드 팬츠 / 그레이 / 1개'); await page.waitForTimeout(600);
+  ok(!(await page.isChecked('#so-hk-keep')) && !(await page.innerText('#so-hk-preview')).includes('(킵)') && (await page.innerText('#so-hk-keep-info')).includes('뺐어요'),
+    '단건: (킵) 적었어도 맞는 재고 없으면 뺌', await page.innerText('#so-hk-preview') + ' / ' + await page.innerText('#so-hk-keep-info'));
+  await page.locator('#single-order-form').screenshot({ path: path.join(OUT, '1b_단건_킵뺌.png') });
   await page.fill('#so-product', '울 와이드 팬츠 / 블랙 / 1개'); await page.waitForTimeout(600);
   await page.check('#so-hk-hap'); await page.waitForTimeout(300);
   await page.evaluate(() => { document.getElementById('so-zipcode').value = '06000'; document.getElementById('so-address').value = '서울 강남구 테헤란로 9'; });
@@ -90,7 +95,8 @@ function excelFile() {
   ok((await rowT(0)).includes('셀러가 적음') && (await rowT(0)).includes('자동'), '엑셀: 1줄 (합) 셀러가 적음 + (킵) 자동', await rowT(0));
   ok(await page.locator('#hk-excel-modal tbody tr').nth(1).locator('input[type=checkbox]').first().isChecked(), '엑셀: 같은 받는분이 (합)을 적었으면 옆 줄도 체크된 채로');
   ok((await rowT(2)).includes('모아서 보낼까요') && !(await page.locator('#hk-excel-modal tbody tr').nth(2).locator('input[type=checkbox]').first().isChecked()), '엑셀: (합) 없는 같은 받는분 → 물어봄(꺼짐)', await rowT(2));
-  ok((await rowT(4)).includes('셀러가 적음'), '엑셀: 이미 적은 (킵) 그대로');
+  ok((await rowT(4)).includes('적으신 (킵)을 뺐어요'), '엑셀: (킵)을 적었어도 맞는 재고가 없으면 (킵) 뺌 (2026-12-10)', await rowT(4));
+  ok(await page.locator('#hk-excel-modal').innerText().then(t => t.includes('(킵)을 뺐어요')), '엑셀: 위쪽에 (킵) 뺀 건수 안내');
   ok((await rowT(5)).includes('모자란 2개'), '엑셀: 재고 1개 남음 → 모자란 2개 사입 안내', await rowT(5));
   ok((await rowT(6)).includes('먼저 적은 줄'), '엑셀: 위 줄이 재고 다 씀', await rowT(6));
   await page.locator('#hk-excel-modal > div').screenshot({ path: path.join(OUT, '2_엑셀_확인표.png') });
@@ -99,7 +105,7 @@ function excelFile() {
   const n0 = G.tables.orders.length;
   await page.click('#hk-excel-ok'); await page.waitForTimeout(1200);
   const added = G.tables.orders.slice(n0).map(o => o.product);
-  const want = ['(합)(킵)울 와이드 팬츠 / 블랙 / 1개', '(합)니트 머플러 / 아이보리 / 1개', '(합)린넨 셔츠 / 1개', '(합)린넨 팬츠 / 1개', '(킵)니트 머플러 / 1개', '(킵)울 와이드 팬츠 / 블랙 / 3개', '울 와이드 팬츠 / 블랙 / 1개'];
+  const want = ['(합)(킵)울 와이드 팬츠 / 블랙 / 1개', '(합)니트 머플러 / 아이보리 / 1개', '(합)린넨 셔츠 / 1개', '(합)린넨 팬츠 / 1개', '니트 머플러 / 1개', '(킵)울 와이드 팬츠 / 블랙 / 3개', '울 와이드 팬츠 / 블랙 / 1개'];
   ok(JSON.stringify(added) === JSON.stringify(want), '엑셀: 저장된 상품명 7건', added.join(' | '));
   ok(!(await page.isVisible('#hk-excel-modal')), '엑셀: 접수 후 확인표 닫힘');
 
