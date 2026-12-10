@@ -26,6 +26,7 @@ const G = require('./guide-shots.js');
   const b64 = fs.readFileSync(f).toString('base64');
   await page.evaluate(b64 => { const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); handleFileUpload({ target: { files: [new File([bin], 'x.xlsx')], value: '' } }); }, b64);
   await page.waitForTimeout(2500);
+  if (process.env.SHOTYES) { await page.locator('#hk-excel-modal button', { hasText: '모두 (킵)으로' }).click(); await page.waitForTimeout(300); }
   await page.locator('#hk-excel-modal > div').screenshot({ path: process.env.SHOT });
   if (process.env.SHOT2) {   // 김영희 줄에서 [다른 재고 찾기] '울' 입력한 모습
     await page.locator('#hk-excel-modal tbody tr').nth(1).locator('input[placeholder*="맞는 재고 찾아보기"]').fill('울');
