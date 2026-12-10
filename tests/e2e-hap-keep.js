@@ -121,6 +121,7 @@ function excelFile() {
   await page.locator('#hk-excel-modal > div').screenshot({ path: path.join(OUT, '2b_엑셀_고르기전.png') });
   await page.locator('#hk-excel-modal button', { hasText: '모두 (킵)으로' }).click(); await page.waitForTimeout(300);
   ok((await rowT(0)).includes('확실') && (await rowT(5)).includes('모자란 2개'), '엑셀: [재고 있는 주문 모두 (킵)으로] → 재고 1개 남음 줄은 모자란 2개 사입 안내', await rowT(5));
+  ok((await modalT()).includes('이번 접수로 쓰는 재고') && (await rowT(0)).includes('이 주문 1개 사용'), '엑셀: 이번 접수로 쓰는 재고·줄마다 사용 수량 표시', (await modalT()).slice(0, 400));
   await page.locator('#hk-excel-modal tbody tr').nth(4).locator('input[type=radio][value="0"]').check(); await page.waitForTimeout(300);
   ok((await rowT(4)).includes('(킵) 빼고 사입') && !(await page.isDisabled('#hk-excel-ok')), '엑셀: [(킵) 빼고 사입] 고르면 접수 가능', await page.innerText('#hk-excel-ok'));
   ok(!(await rowT(6)).includes('확인 필요'), '엑셀: 위 줄이 재고 다 씀 → 표시 없이 사입', await rowT(6));

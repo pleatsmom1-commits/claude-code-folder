@@ -428,7 +428,7 @@ function aiRender() {
             <button onclick="aiFillUnknownWholesale()" class="px-2.5 py-1 bg-white border border-amber-300 hover:bg-amber-100 text-amber-800 text-[11px] font-bold rounded">빈 도매처 칸을 쇼핑몰상품명으로 채우기 (${noWholesale}건)</button>
             <span class="text-[11px] text-amber-700">※ ${AI_UNKNOWN_TEXT}</span>
         </div>` : ''}
-        ${keepN ? `<p class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">📦 맡긴 재고가 있는 상품 <b>${keepN}건은 상품명 앞에 (킵)</b>이 붙어 재고에서 먼저 출고됩니다. 재고로 보내지 않을 주문만 체크를 빼 주세요.</p>` : ''}
+        ${keepN && typeof hkUsageBox === 'function' ? hkUsageBox() : ''}
         ${groups ? `<p class="text-xs text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2">같은 받는분 주문이 있어요. <b>부분출고 없이 모두 모아서 한 번에 보내길 원할 때만</b> (합)에 체크해 주세요. 체크하지 않으면 준비된 상품부터 따로 출고될 수 있어요.</p>` : ''}
         <div class="overflow-x-auto border border-slate-200 rounded-lg">
             <table class="w-full text-xs">
