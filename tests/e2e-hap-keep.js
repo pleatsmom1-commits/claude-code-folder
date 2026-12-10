@@ -60,6 +60,13 @@ function excelFile() {
   await page.locator('#so-hk-grade input[type=radio][value="0"]').check(); await page.waitForTimeout(500);
   ok(!(await page.innerText('#so-hk-preview')).includes('(킵)') && (await page.innerText('#so-hk-keep-info')).includes('빼고 사입'),
     '단건: [(킵) 빼고 사입] 고르면 (킵) 빠짐', await page.innerText('#so-hk-preview') + ' / ' + await page.innerText('#so-hk-keep-info'));
+  // [다른 재고 찾기]로 직접 찾아 고르면 (킵) 유지 (2026-12-10)
+  await page.fill('#so-product', '(킵)울 와이드 팬츠 / 그레이 / 1개 '); await page.waitForTimeout(600);
+  await page.locator('#so-hk-grade input[placeholder*="다른 재고 찾기"]').first().fill('울 블랙'); await page.waitForTimeout(300);
+  ok(await page.locator('#so-hk-grade button[value="1"]').count() > 0, '단건: 다른 재고 찾기 결과 나옴', await page.evaluate(() => { const el = document.querySelector('#so-hk-grade input[placeholder*="다른"]'); return 'val=' + (el && el.value) + ' box=' + document.getElementById('hksr-single').innerHTML.length; }));
+  await page.locator('#so-hk-grade button[value="1"]').first().click(); await page.waitForTimeout(500);
+  ok((await page.innerText('#so-hk-preview')).includes('(킵)') && (await page.innerText('#so-hk-grade')).includes('직접 고름'), '단건: 찾은 재고를 고르면 (킵) 유지', await page.innerText('#so-hk-preview'));
+  await page.locator('#single-order-form').screenshot({ path: path.join(OUT, '1c_단건_다른재고찾기.png') });
   await page.locator('#single-order-form').screenshot({ path: path.join(OUT, '1b_단건_킵뺌.png') });
   await page.fill('#so-product', '울 와이드 팬츠 / 블랙 / 1개'); await page.waitForTimeout(600);
   await page.check('#so-hk-hap'); await page.waitForTimeout(300);

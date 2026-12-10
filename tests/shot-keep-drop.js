@@ -26,5 +26,10 @@ const G = require('./guide-shots.js');
   await page.evaluate(b64 => { const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); handleFileUpload({ target: { files: [new File([bin], 'x.xlsx')], value: '' } }); }, b64);
   await page.waitForTimeout(2500);
   await page.locator('#hk-excel-modal > div').screenshot({ path: process.env.SHOT });
+  if (process.env.SHOT2) {   // 김영희 줄에서 [다른 재고 찾기] '울' 입력한 모습
+    await page.locator('#hk-excel-modal tbody tr').nth(1).locator('input[placeholder*="다른 재고"]').fill('울');
+    await page.waitForTimeout(300);
+    await page.locator('#hk-excel-modal tbody tr').nth(1).screenshot({ path: process.env.SHOT2 });
+  }
   await browser.close();
 })();
