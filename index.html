@@ -7446,6 +7446,7 @@
                     if (p.status === 'approved') actions += btn('정지', "setSellerStatus(this.dataset.id, 'suspended')", 'bg-rose-50 text-rose-600 hover:bg-rose-100');
                     if (p.status === 'suspended') actions += btn('정지해제', "setSellerStatus(this.dataset.id, 'approved')", 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100');
                     actions += btn('정보수정', 'openSellerEditModal(this.dataset.id)', 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100');
+                    actions += btn('이용 내역', 'openSellerUsage(this.dataset.id)', 'bg-teal-600 text-white hover:bg-teal-700');   // seller-usage-admin.js (관리자만)
                     actions += btn('화면 보기', 'openSellerView(this.dataset.id)', 'bg-violet-600 text-white hover:bg-violet-700');
                 }
                 return `
@@ -8029,6 +8030,7 @@
     <script src="inquiry-admin.js"></script>
     <script src="quick-admin.js"></script>
     <script src="staff-admin.js"></script>
+    <script src="seller-usage-admin.js"></script>
     <!-- 오른쪽 아래 "궁금한 점 물어보기" AI 상담창 -->
     <script src="chat.js"></script>
     <!-- 밤낮딜리버리 풀필먼트 엑셀양식 원본 파일 (2026, 1번 작성안내 + 2번 엑셀양식). 양식을 바꾸려면 이 값을 새 파일로 교체하세요. -->
