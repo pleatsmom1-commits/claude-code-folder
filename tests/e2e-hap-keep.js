@@ -48,7 +48,7 @@ function excelFile() {
   const info = () => page.innerText('#so-hk-keep-info'), prev = () => page.innerText('#so-hk-preview');
   const pick = async v => { await page.locator(`#so-hk-grade input[type=radio][value="${v}"]`).check(); await page.waitForTimeout(500); };
   // 노랑 2: (킵) 안 적었는데 재고 있음 → 물어봄
-  ok((await info()).includes('밤낮창고에 재고가 있습니다') && !(await page.isChecked('#so-hk-keep')) && (await page.innerText('#so-hk-grade')).includes('확인 필요'), '단건: (킵) 안 적고 재고 있음 → 물어봄', await info());
+  ok((await info()).includes('밤낮창고에 유사한 재고가 있습니다') && !(await page.isChecked('#so-hk-keep')) && (await page.innerText('#so-hk-grade')).includes('확인 필요'), '단건: (킵) 안 적고 재고 있음 → 물어봄', await info());
   ok(!(await page.isChecked('#so-hk-hap')), '단건: (합)은 기본 꺼짐');
   await page.locator('#single-order-form').screenshot({ path: path.join(OUT, '1_단건_재고있음_물어봄.png') });
   await pick(1);
@@ -112,7 +112,7 @@ function excelFile() {
   ok(await page.isVisible('#hk-excel-modal'), '엑셀: 접수 전 확인표가 뜸', alerts.slice(-3).join(' // '));
   const rowT = async n => page.locator('#hk-excel-modal tbody tr').nth(n).innerText();
   const modalT = () => page.innerText('#hk-excel-modal');
-  ok((await rowT(0)).includes('셀러가 적음') && (await rowT(0)).includes('밤낮창고에 재고가 있습니다'), '엑셀: 1줄 (합) 셀러가 적음 + 재고 있음 물어봄', await rowT(0));
+  ok((await rowT(0)).includes('셀러가 적음') && (await rowT(0)).includes('밤낮창고에 유사한 재고가 있습니다'), '엑셀: 1줄 (합) 셀러가 적음 + 재고 있음 물어봄', await rowT(0));
   ok(await page.locator('#hk-excel-modal tbody tr').nth(1).locator('input[type=checkbox]').first().isChecked(), '엑셀: 같은 받는분이 (합)을 적었으면 옆 줄도 체크된 채로');
   ok((await rowT(2)).includes('모아서 보낼까요') && !(await page.locator('#hk-excel-modal tbody tr').nth(2).locator('input[type=checkbox]').first().isChecked()), '엑셀: (합) 없는 같은 받는분 → 물어봄(꺼짐)', await rowT(2));
   ok((await rowT(2)).includes('맞는 재고 찾아보기') && !(await rowT(2)).includes('확인 필요'), '엑셀: 재고 없는 줄은 표시 없이 찾아보기 버튼만', await rowT(2));
