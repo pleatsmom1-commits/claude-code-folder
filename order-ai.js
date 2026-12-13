@@ -376,7 +376,7 @@ function aiRender() {
     }
     const input = (i, field, v, ph) => `<input type="text" value="${aiEsc(v)}" placeholder="${ph}" onchange="aiSetField(${i}, '${field}', this.value)"
         class="w-full min-w-[110px] px-2 py-1 border rounded text-xs ${v ? 'border-slate-200' : 'border-rose-300 bg-white'}">`;
-    // (킵): 맡긴 재고가 있는 상품은 저절로 체크, 위쪽 줄부터 재고 배정 (hap-keep.js)
+    // (킵): 맡긴 재고가 있는 상품은 (킵) 넣을지 확인, 위쪽 줄부터 재고 배정 (hap-keep.js)
     if (typeof hkAllocate === 'function') {
         aiOrder.rows.forEach(o => { if (o.removed) o.hkKeep = ''; });
         hkAllocate(live.map(o => Object.assign(o, { product: aiMallText(o) })));
