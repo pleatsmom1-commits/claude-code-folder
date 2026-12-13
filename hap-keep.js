@@ -200,7 +200,7 @@ function hkGroups(rows) {
 
 // 셀러가 적은 (킵)을 뺀 줄: 이유 표시
 const HK_ASK_TEXT = '재고가 없는 제품으로 나옵니다.';
-const HK_ASK2_TEXT = '밤낮창고에 재고가 있습니다.';
+const HK_ASK2_TEXT = '밤낮창고에 유사한 재고가 있습니다.';
 // [맞는 재고 찾아보기] (2026-12-10 대표님): 내 재고에서 바로 찾아 고르기. folded 면 버튼만 보이고 누르면 검색칸이 열림
 const hkSearchQ = {};   // 화면을 다시 그려도 찾던 글자·결과가 남게
 function hkSearchBox(name, onpick, folded) {
@@ -336,7 +336,7 @@ function hkExcelRender() {
                 <button onclick="hkExcelClose(false)" class="text-slate-400 hover:text-slate-700 text-xl px-2">×</button>
             </div>
             ${askN ? `<p class="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">⚠️ 상품명에 (킵)을 적으셨지만 <b>${HK_ASK_TEXT} (${askN}건)</b> 맞는 재고를 골라 (킵)을 남기거나, 맞는 재고가 없으면 (킵)을 빼 주세요.</p>` : ''}
-            ${ask2N ? `<div class="text-xs text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2"><span class="flex-1">📦 (킵)을 적지 않았지만 <b>${HK_ASK2_TEXT} (${ask2N}건)</b> 재고를 사용하고 (킵)을 표시할지 골라 주세요.</span>${sureN ? `<button onclick="hkExcelSet(0, 'keepall', true)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg whitespace-nowrap">재고 있는 ${sureN}건 모두 (킵)으로</button>` : ''}</div>` : ''}
+            ${ask2N ? `<div class="text-xs text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2"><span class="flex-1">📦 (킵)을 적지 않았지만 <b>${HK_ASK2_TEXT.replace(/\.$/, '')} (${ask2N}건)</b> 재고를 사용하고 (킵)을 표시할지 골라 주세요.</span>${sureN ? `<button onclick="hkExcelSet(0, 'keepall', true)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg whitespace-nowrap">재고 있는 ${sureN}건 모두 (킵)으로</button>` : ''}</div>` : ''}
             ${askHap ? `<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">같은 받는분 주문인데 (합)이 없는 줄이 ${askHap}건 있어요. <b>부분출고 없이 모두 모아서 한 번에 보내길 원할 때만</b> (합)에 체크해 주세요.</p>` : ''}
             ${hkUsageBox()}
             <div class="overflow-x-auto border border-slate-200 rounded-lg">
