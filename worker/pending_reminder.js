@@ -22,7 +22,8 @@ export function kstMinutes(date = new Date()) {
   return k.getUTCHours() * 60 + k.getUTCMinutes();
 }
 
-// 쉬는 날(평일 공휴일·대체공휴일). 토·일은 따로 뺌. 2027년까지 들어 있음 → 2028년 것은 2027년 말에 추가해야 함
+// 쉬는 날(평일 공휴일·대체공휴일). 토·일은 따로 뺌. 아래 목록(2027년까지) + 해마다 인터넷 공휴일 목록(date.nager.at, 무료·키 없음)을
+// 자동으로 받아 합칩니다(대표님 요청 2026-12-14: 해가 바뀌면 자동 연장). 인터넷 목록을 못 받으면 아래 목록만 씀
 // 임시공휴일 등은 Cloudflare 변수 PENDING_REMIND_HOLIDAYS 에 "2027-06-03,2027-..." 처럼 더 넣을 수 있음
 // (출처: 우주항공청 2027년 월력요항 보도, 부처님오신날 2027-05-13)
 export const KR_HOLIDAYS = [
@@ -33,14 +34,26 @@ export const KR_HOLIDAYS = [
 
 function kstDate(date) { return new Date(date.getTime() + 9 * 3600 * 1000); }
 
-// 토·일·공휴일이면 true (한국시간 기준)
-export function isOffDay(env, date = new Date()) {
+// 그해 한국 공휴일을 인터넷에서 받아 옴 (Cloudflare 가 하루 동안 저장해 둠). 실패하면 빈 목록
+export async function fetchYearHolidays(year) {
+  try {
+    const res = await fetch(`https://date.nager.at/api/v3/PublicHolidays/${year}/KR`, {
+      cf: { cacheTtl: 86400, cacheEverything: true }, signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return [];
+    const list = await res.json();
+    return Array.isArray(list) ? list.map(h => String(h.date || '')).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
+  } catch { return []; }
+}
+
+// 토·일·공휴일이면 true (한국시간 기준). online: 인터넷에서 받은 그해 공휴일
+export function isOffDay(env, date = new Date(), online = []) {
   const k = kstDate(date);
   const dow = k.getUTCDay();
   if (dow === 0 || dow === 6) return true;
   const ymd = k.toISOString().slice(0, 10);
   const extra = String(env.PENDING_REMIND_HOLIDAYS || '').split(/[,\s]+/).filter(Boolean);
-  return KR_HOLIDAYS.includes(ymd) || extra.includes(ymd);
+  return KR_HOLIDAYS.includes(ymd) || extra.includes(ymd) || online.includes(ymd);
 }
 
 // 보내는 시간인지: 시작(기본 10:00) ~ 끝(기본 15:00), 끝 시각 포함
@@ -70,6 +83,8 @@ async function fetchSummary(env) {
 export async function runPendingReminder(env, date = new Date()) {
   if (isOffDay(env, date)) return { status: 'skipped', reason: '토·일·공휴일' };
   if (!inRemindWindow(env, date)) return { status: 'skipped', reason: '보내는 시간 아님' };
+  const online = await fetchYearHolidays(kstDate(date).getUTCFullYear());
+  if (isOffDay(env, date, online)) return { status: 'skipped', reason: '공휴일(인터넷 목록)' };
   const phones = String(env.PENDING_REMIND_PHONE || '').split(/[,;/]+/).map(normPhone).filter(Boolean);
   if (!phones.length) return { status: 'skipped', reason: '받는 번호 없음' };
   const s = await fetchSummary(env);
@@ -84,9 +99,12 @@ export async function runPendingReminder(env, date = new Date()) {
 export async function handlePendingRemindPreview(request, env) {
   try {
     const s = await fetchSummary(env);
+    const year = kstDate(new Date()).getUTCFullYear();
+    const online = await fetchYearHolidays(year);
     return json({
-      inWindowNow: inRemindWindow(env) && !isOffDay(env),
-      offDayToday: isOffDay(env),
+      inWindowNow: inRemindWindow(env) && !isOffDay(env, new Date(), online),
+      offDayToday: isOffDay(env, new Date(), online),
+      onlineHolidays: { year, count: online.length, dates: online },
       window: `${env.PENDING_REMIND_START || '10:00'} ~ ${env.PENDING_REMIND_END || '15:00'} (30분마다)`,
       summary: s,
       wouldSend: Number(s && s.count) > 0 ? reminderText(s) : '(접수대기 없음 → 문자 안 보냄)',
