@@ -1,6 +1,6 @@
 // =====================================================================
 // 접수완료 안 누른 주문 알림 문자 (2026-12-14 대표님 요청)
-//  - Cloudflare 예약 실행(30분마다)이 부르면, 한국시간 오후 1시 ~ PENDING_REMIND_END(기본 18:00) 사이에만
+//  - Cloudflare 예약 실행(30분마다)이 부르면, 한국시간 PENDING_REMIND_START(기본 10:00) ~ PENDING_REMIND_END(기본 15:00) 사이에만
 //    supabase/pending_reminder.sql 의 pending_accept_summary() 로
 //    '오늘 오전 7시 전에 들어왔는데 아직 접수대기인 주문'을 세어 1건이라도 있으면 문자를 보냅니다.
 //  - 받는 번호: PENDING_REMIND_PHONE (쉼표로 여러 개 가능). 문자(SMS/LMS)라 카카오 템플릿 승인이 필요 없습니다.
@@ -21,11 +21,11 @@ export function kstMinutes(date = new Date()) {
   return k.getUTCHours() * 60 + k.getUTCMinutes();
 }
 
-// 보내는 시간인지: 시작(기본 13:00) ~ 끝(기본 18:00), 끝 시각 포함
+// 보내는 시간인지: 시작(기본 10:00) ~ 끝(기본 15:00), 끝 시각 포함
 export function inRemindWindow(env, date = new Date()) {
   const now = kstMinutes(date);
-  const start = toMin(env.PENDING_REMIND_START, 13 * 60);
-  const end = toMin(env.PENDING_REMIND_END, 18 * 60);
+  const start = toMin(env.PENDING_REMIND_START, 10 * 60);
+  const end = toMin(env.PENDING_REMIND_END, 15 * 60);
   return now >= start && now <= end;
 }
 
@@ -63,7 +63,7 @@ export async function handlePendingRemindPreview(request, env) {
     const s = await fetchSummary(env);
     return json({
       inWindowNow: inRemindWindow(env),
-      window: `${env.PENDING_REMIND_START || '13:00'} ~ ${env.PENDING_REMIND_END || '18:00'} (30분마다)`,
+      window: `${env.PENDING_REMIND_START || '10:00'} ~ ${env.PENDING_REMIND_END || '15:00'} (30분마다)`,
       summary: s,
       wouldSend: Number(s && s.count) > 0 ? reminderText(s) : '(접수대기 없음 → 문자 안 보냄)',
     });
