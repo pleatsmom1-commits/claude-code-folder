@@ -92,14 +92,14 @@ window.PICKING_DEMO = (function () {
             const todo = args.p_items.filter(it => !db.order_stock_picks.some(p => p.order_id === it.order_id));
             for (const it of todo) {
                 const need = todo.filter(x => x.product_id === it.product_id).reduce((s, x) => s + x.qty, 0);
-                if (!inv(it.product_id) || inv(it.product_id).qty_a < need) return Promise.resolve({ data: null, error: { message: '재고가 모자랍니다. (연습 화면)' } });
+                if (!inv(it.product_id) || (inv(it.product_id).qty_a + (inv(it.product_id).qty_b || 0)) < need) return Promise.resolve({ data: null, error: { message: '재고가 모자랍니다. (연습 화면)' } });
             }
-            todo.forEach(it => { inv(it.product_id).qty_a -= it.qty; db.order_stock_picks.push({ order_id: it.order_id, product_id: it.product_id, qty: it.qty, picked_at: new Date().toISOString() }); });
+            todo.forEach(it => { const r = inv(it.product_id), a = Math.min(it.qty, r.qty_a), b = it.qty - a; r.qty_a -= a; r.qty_b = (r.qty_b || 0) - b; db.order_stock_picks.push({ order_id: it.order_id, product_id: it.product_id, qty: it.qty, qty_b: b, picked_at: new Date().toISOString() }); });
             return Promise.resolve({ data: todo.length, error: null });
         }
         if (name === 'inventory_unpick') {
             const i = db.order_stock_picks.findIndex(p => p.order_id === args.p_order_id);
-            if (i >= 0) { const [p] = db.order_stock_picks.splice(i, 1); inv(p.product_id).qty_a += p.qty; }
+            if (i >= 0) { const [p] = db.order_stock_picks.splice(i, 1); inv(p.product_id).qty_a += p.qty - (p.qty_b || 0); inv(p.product_id).qty_b = (inv(p.product_id).qty_b || 0) + (p.qty_b || 0); }
             return Promise.resolve({ data: i >= 0, error: null });
         }
         return Promise.resolve({ data: null, error: { message: 'unknown' } });

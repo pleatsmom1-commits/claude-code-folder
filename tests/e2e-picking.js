@@ -35,7 +35,7 @@ const tables = {
     P(4, 'P000004', '다라상회', '도매C', '목걸이', '', '', '목걸이'),
   ],
   inventory: [
-    { product_id: 1, company: '가나샵', qty_a: 1, qty_b: 2, qty_defect: 0, location: 'G-1' },
+    { product_id: 1, company: '가나샵', qty_a: 1, qty_b: 0, qty_defect: 0, location: 'G-1' },
     { product_id: 2, company: '가나샵', qty_a: 5, qty_b: 0, qty_defect: 3, location: 'A-1' },
     { product_id: 3, company: '가나샵', qty_a: 0, qty_b: 0, qty_defect: 0, location: '' },
     { product_id: 4, company: '다라상회', qty_a: 3, qty_b: 0, qty_defect: 0, location: 'B-2' },
