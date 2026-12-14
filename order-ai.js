@@ -596,7 +596,7 @@ function aiSetCombined(i, on) {
 function aiSetKeep(i, on) { aiOrder.rows[i].keepOff = !on; aiRender(); }
 // (킵)을 안 적었지만 확실한 재고가 있는 주문을 모두 재고 사용 (킵) 으로
 function aiKeepAll() {
-    aiOrder.rows.forEach(o => { if (!o.removed && o.hkAsk2 && o.grade && o.grade.grade === 'sure') { o.pickId = o.grade.product.id; o.pickMemo = false; o.match = aiMatch(o); } });
+    aiOrder.rows.forEach(o => { if (!o.removed && o.hkAsk2 && o.grade && o.grade.grade === 'sure') { o.pickId = o.grade.product.id; o.pickMemo = false; o.pickBulk = true; o.match = aiMatch(o); } });
     aiRender();
 }
 // 확인 필요 줄에서 셀러가 재고를 직접 고름 (0 = 맡긴 재고가 아님)
@@ -604,6 +604,7 @@ function aiPick(i, id) {
     const o = aiOrder.rows[i];
     o.pickId = Number(id) || 0;
     o.pickMemo = false;
+    o.pickBulk = false;
     o.keepOff = false;
     if (typeof hkMemoSet === 'function') hkMemoSet((o.mallProduct || '') + '/' + (o.option || ''), o.grade, o.pickId);
     o.match = aiMatch(o);
