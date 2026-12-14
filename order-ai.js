@@ -233,10 +233,11 @@ async function aiLoadProducts() {
     try {
         const [p, s] = await Promise.all([
             fetchAllRows(() => supabaseClient.from('products').select('id,code,wholesale_company,wholesale_product,color,size,mall_names').is('deleted_at', null).order('id')),
-            fetchAllRows(() => supabaseClient.from('inventory').select('product_id,qty_a').order('product_id')),
+            fetchAllRows(() => supabaseClient.from('inventory').select('product_id,qty_a,qty_b').order('product_id')),
         ]);
         aiOrder.products = p.data || [];
-        aiOrder.stock = new Map((s.data || []).map(r => [r.product_id, r.qty_a]));
+        // 재고 = 상품화 + 미상품화 (미상품화도 바로 재고로 씀, 2026-12-14 대표님). 불량은 뺌
+        aiOrder.stock = new Map((s.data || []).map(r => [r.product_id, (r.qty_a || 0) + (r.qty_b || 0)]));
         if (aiOrder.mode === 'buy') await aiLoadOwnStock();
     } catch (err) {
         console.warn('상품관리 불러오기 실패 (매칭 없이 진행)', err);
@@ -596,7 +597,7 @@ function aiSetCombined(i, on) {
 function aiSetKeep(i, on) { aiOrder.rows[i].keepOff = !on; aiRender(); }
 // (킵)을 안 적었지만 확실한 재고가 있는 주문을 모두 재고 사용 (킵) 으로
 function aiKeepAll() {
-    aiOrder.rows.forEach(o => { if (!o.removed && o.hkAsk2 && o.grade && o.grade.grade === 'sure') { o.pickId = o.grade.product.id; o.pickMemo = false; o.match = aiMatch(o); } });
+    aiOrder.rows.forEach(o => { if (!o.removed && o.hkAsk2 && o.grade && o.grade.grade === 'sure') { o.pickId = o.grade.product.id; o.pickMemo = false; o.pickBulk = true; o.match = aiMatch(o); } });
     aiRender();
 }
 // 확인 필요 줄에서 셀러가 재고를 직접 고름 (0 = 맡긴 재고가 아님)
@@ -604,6 +605,7 @@ function aiPick(i, id) {
     const o = aiOrder.rows[i];
     o.pickId = Number(id) || 0;
     o.pickMemo = false;
+    o.pickBulk = false;
     o.keepOff = false;
     if (typeof hkMemoSet === 'function') hkMemoSet((o.mallProduct || '') + '/' + (o.option || ''), o.grade, o.pickId);
     o.match = aiMatch(o);
