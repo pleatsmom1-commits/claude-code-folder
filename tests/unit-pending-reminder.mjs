@@ -14,6 +14,7 @@ let summary = { count: 32, companies: 1, oldest: '12/11 10:02' };
 const sent = [];
 globalThis.fetch = async (url, opt) => {
   if (String(url).includes('pending_accept_summary')) return new Response(JSON.stringify(summary));
+  if (String(url).includes('nager')) return new Response(JSON.stringify([{ date: '2026-12-16' }, { date: '2028-01-03' }]));
   sent.push(JSON.parse(opt.body).message);
   return new Response(JSON.stringify({ statusCode: '2000', messageId: 'm1' }));
 };
@@ -35,5 +36,12 @@ assert.equal(isOffDay({ ...env, PENDING_REMIND_HOLIDAYS: '2026-12-15' }, kst(10,
 summary = { count: 5, companies: 1, oldest: '12/18 20:00' };
 r = await runPendingReminder(env, kst(10, 30, 19));
 assert.equal(r.status, 'skipped'); assert.equal(sent.length, 1);
+// 인터넷 공휴일 목록에 있는 날(가짜 2026-12-16 수)은 안 보냄
+summary = { count: 5, companies: 1, oldest: '12/15 20:00' };
+r = await runPendingReminder(env, kst(10, 30, 16));
+assert.equal(r.status, 'skipped'); assert.equal(sent.length, 1);
+r = await runPendingReminder(env, kst(10, 30, 17));
+assert.equal(r.status, 'sent'); assert.equal(sent.length, 2);
+assert.equal(isOffDay(env, kst(10, 0, 3, 0, 2028), ['2028-01-03']), true);
 console.log(reminderText({ count: 32, companies: 1, oldest: '12/11 10:02' }));
 console.log('OK');
