@@ -75,6 +75,8 @@ function hkGradeBadge(r) {
 // 재고를 누가 먼저 쓰는지 (재고 id → [{ who, qty }]) — 셀러 화면에 "누가 쓰고 있는지" 보여 줌 (2026-12-14)
 let hkUsers = new Map();
 const hkUserAdd = (id, who, qty) => { if (!hkUsers.has(id)) hkUsers.set(id, []); hkUsers.get(id).push({ who, qty }); };
+// 재고를 쓰고 있는 주문 (받는분·날짜) 작은 글씨로 (2026-12-14 대표님)
+const hkUsedBy = id => (hkUsers.get(id) || []).length ? `<div class="text-[10px] text-amber-700 mt-0.5">사용 중: ${aiEsc(hkUsersText(id))}</div>` : '';
 const hkUsersText = id => (hkUsers.get(id) || []).map(u => `${u.who} ${u.qty}개`).join(', ');
 function hkAvailMap() {
     const avail = new Map(aiOrder.stock || []);
@@ -85,7 +87,7 @@ function hkAvailMap() {
         const p = hkMatch(o.product, o.wholesale_company, o.wholesale_product);
         if (p && avail.has(p.id)) {
             avail.set(p.id, Math.max(0, avail.get(p.id) - (Number(o.qty) || 1)));
-            hkUserAdd(p.id, `먼저 접수한 주문(${o.recipient || '받는분 없음'}${o.created_at ? ' · ' + String(o.created_at).slice(5, 10).replace('-', '/') : ''})`, Number(o.qty) || 1);
+            hkUserAdd(p.id, `먼저 접수한 주문(${o.recipient || '받는분 없음'}${o.created_at && !isNaN(new Date(o.created_at)) ? ' · ' + new Date(new Date(o.created_at).getTime() + 9 * 3600e3).toISOString().slice(5, 10).replace('-', '/') : ''})`, Number(o.qty) || 1);
         }
     });
     return avail;
@@ -230,7 +232,7 @@ function hkSearchList(q, onpick, name) {
     const hits = (aiOrder.products || []).filter(p => { const t = text(p), t2 = near(t); return words.every(w => t.includes(w) || t2.includes(near(w))); })
         .sort((a, b) => stockOf(b) - stockOf(a));
     // 맞는 것은 모두 보여 줌 (많으면 칸 안에서 위아래로 넘겨 봄)
-    return hits.length ? `<div class="text-[10px] text-slate-400 mt-1">${hits.length}개 찾음 · 재고 많은 순 · 누르면 그 재고로 출고</div><div class="max-h-60 overflow-y-auto">` + hits.map(p => `<button type="button" value="${p.id}" onclick="hkSearchQ['${name}'] = ''; ${onpick}" class="w-full text-left flex items-start gap-1.5 px-2 py-1 mt-1 border border-indigo-200 rounded-lg bg-indigo-50/40 hover:bg-indigo-50"><span class="flex-1">${hkStockLabel(p)}</span>${hkLeftTag(hkUsage.start.has(p.id) ? hkUsage.start.get(p.id) : stockOf(p), stockOf(p))}</button>`).join('') + '</div>'
+    return hits.length ? `<div class="text-[10px] text-slate-400 mt-1">${hits.length}개 찾음 · 재고 많은 순 · 누르면 그 재고로 출고</div><div class="max-h-60 overflow-y-auto">` + hits.map(p => `<button type="button" value="${p.id}" onclick="hkSearchQ['${name}'] = ''; ${onpick}" class="w-full text-left flex items-start gap-1.5 px-2 py-1 mt-1 border border-indigo-200 rounded-lg bg-indigo-50/40 hover:bg-indigo-50"><span class="flex-1">${hkStockLabel(p)}${hkUsedBy(p.id)}</span>${hkLeftTag(hkUsage.start.has(p.id) ? hkUsage.start.get(p.id) : stockOf(p), stockOf(p))}</button>`).join('') + '</div>'
         : '<div class="text-[11px] text-slate-400 mt-1">찾는 재고가 없어요</div>';
 }
 function hkSearch(el) {
@@ -259,7 +261,7 @@ const hkKeepCell = (r, onchange, onpick, name) => {
     const stockOf = p => (aiOrder.stock ? aiOrder.stock.get(p.id) || 0 : 0);
     const radio = (v, html, right) => `<label class="flex items-start gap-1.5 px-2 py-1 mt-1 border ${r.pickId === v ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 bg-white'} rounded-lg cursor-pointer"><input type="radio" name="hkpick-${name}" value="${v}" ${r.pickId === v ? 'checked' : ''} onclick="${onpick}" class="mt-0.5"><span class="flex-1">${html}</span>${right || ''}</label>`;
     const leftOf = p => (r.hkAvailSnap ? r.hkAvailSnap.get(p.id) || 0 : stockOf(p));
-    const stockRadio = (p, label) => radio(p.id, (label ? `<div class="text-[10px] font-bold text-indigo-700">${label}</div>` : '') + hkStockLabel(p), hkLeftTag(leftOf(p), stockOf(p)));
+    const stockRadio = (p, label) => radio(p.id, (label ? `<div class="text-[10px] font-bold text-indigo-700">${label}</div>` : '') + hkStockLabel(p) + (leftOf(p) < stockOf(p) ? hkUsedBy(p.id) : ''), hkLeftTag(leftOf(p), stockOf(p)));
     // 고를 재고 후보: 확실한 재고, 또는 확인 필요 후보(재고 많은 순)
     const cands = g.grade === 'sure' ? [g.product] : g.grade === 'check' ? g.candidates.map(c => c.product).sort((a, b) => stockOf(b) - stockOf(a)).slice(0, 8) : [];
     if (r.hkC1 && onpick) {

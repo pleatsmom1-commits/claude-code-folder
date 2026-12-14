@@ -233,10 +233,11 @@ async function aiLoadProducts() {
     try {
         const [p, s] = await Promise.all([
             fetchAllRows(() => supabaseClient.from('products').select('id,code,wholesale_company,wholesale_product,color,size,mall_names').is('deleted_at', null).order('id')),
-            fetchAllRows(() => supabaseClient.from('inventory').select('product_id,qty_a').order('product_id')),
+            fetchAllRows(() => supabaseClient.from('inventory').select('product_id,qty_a,qty_b').order('product_id')),
         ]);
         aiOrder.products = p.data || [];
-        aiOrder.stock = new Map((s.data || []).map(r => [r.product_id, r.qty_a]));
+        // 재고 = 상품화 + 미상품화 (미상품화도 바로 재고로 씀, 2026-12-14 대표님). 불량은 뺌
+        aiOrder.stock = new Map((s.data || []).map(r => [r.product_id, (r.qty_a || 0) + (r.qty_b || 0)]));
         if (aiOrder.mode === 'buy') await aiLoadOwnStock();
     } catch (err) {
         console.warn('상품관리 불러오기 실패 (매칭 없이 진행)', err);
