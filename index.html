@@ -591,9 +591,13 @@
                             <p class="text-sm font-bold text-slate-700">밤낮딜리버리 표준 엑셀 파일(.xlsx, .xls) 선택 또는 <span class="text-emerald-700">이 칸에 끌어다 놓기</span></p>
                             <p class="text-xs text-slate-500 mt-1 mb-4">다운로드 받으신 파일의 <b>2번 시트 ('풀필먼트 엑셀양식')</b>에 작성 후 업로드하세요.</p>
                             <input type="file" id="excel-file-input" accept=".xlsx, .xls, .csv" class="hidden" onchange="handleFileUpload(event)">
-                            <button id="btn-excel-upload" onclick="document.getElementById('excel-file-input').click()" class="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg shadow">
+                            <button id="btn-excel-upload" onclick="excelSkipStockCheck = false; document.getElementById('excel-file-input').click()" class="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg shadow">
                                 엑셀 파일 업로드
                             </button>
+                            <button id="btn-excel-upload-direct" onclick="excelSkipStockCheck = true; document.getElementById('excel-file-input').click()" class="ml-1 px-5 py-2.5 bg-white border-2 border-amber-400 hover:bg-amber-50 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-amber-800 font-bold text-xs rounded-lg shadow-sm">
+                                재고 확인 없이 바로 접수
+                            </button>
+                            <p class="text-[11px] text-slate-500 mt-2">내 재고를 보고 <b>(킵)·(합)을 직접 적은 엑셀</b>이면 오른쪽 버튼으로 확인표 없이 <b>적은 상품명 그대로</b> 바로 접수돼요.</p>
                             <p class="order-block-reason hidden mt-3 text-xs font-bold text-rose-600"></p>
                         </div>
                     </div>
@@ -3235,7 +3239,7 @@
             }
             const box = document.getElementById('ship-closed-notice');
             if (box) box.classList.toggle('hidden', !closed);
-            ['btn-submit-order', 'btn-excel-upload', 'btn-store-submit', 'btn-ai-upload', 'btn-keep-submit'].forEach(id => {
+            ['btn-submit-order', 'btn-excel-upload', 'btn-excel-upload-direct', 'btn-store-submit', 'btn-ai-upload', 'btn-keep-submit'].forEach(id => {
                 const btn = document.getElementById(id);
                 if (btn) btn.disabled = !allowed;
             });
@@ -4234,6 +4238,7 @@
                 alert('지금은 엑셀 접수를 할 수 없습니다. (관리자 승인 전이거나 이용이 정지된 계정)');
                 return;
             }
+            excelSkipStockCheck = false;   // 끌어다 놓기는 항상 확인표
             handleFileUpload({ target: { files, value: '' } });
         }
         // 엑셀 칸 밖에 잘못 놓아도 브라우저가 파일을 열어 화면이 바뀌지 않게 막습니다.
@@ -4246,7 +4251,11 @@
             else alert('엑셀 파일은 [고객풀필먼트 택배접수] → [엑셀 일괄 등록] 화면에 끌어다 놓아주세요.');
         });
 
+        // [재고 확인 없이 바로 접수] 버튼으로 고른 파일이면 true (끌어다 놓기·[엑셀 파일 업로드]는 예전처럼 확인표)
+        let excelSkipStockCheck = false;
         function handleFileUpload(e) {
+            const skipStock = excelSkipStockCheck;
+            excelSkipStockCheck = false;
             if (!canAddOrders()) {
                 alert('관리자 승인 전이거나 이용이 정지된 계정은 주문을 등록할 수 없습니다.');
                 e.target.value = '';
@@ -4402,6 +4411,16 @@
                         }
                     }
 
+                    if (skipStock) {
+                        // 셀러가 자기 재고 기준으로 (킵)·(합)을 직접 적은 엑셀: 확인표 없이 적은 그대로 접수 (2026-12-15)
+                        const keepN = batchOrders.filter(o => /\(킵\)/.test(o.product || '')).length;
+                        if (!confirm(`재고 확인 없이 바로 접수할까요?\n\n총 ${batchOrders.length}건 (상품명에 (킵) 적힌 줄 ${keepN}건)\n\n• 엑셀에 적은 상품명 그대로 접수돼요.\n• (킵)을 적은 줄만 밤낮창고 재고에서 출고하고, 나머지는 사입해서 보내요.\n• 재고가 실제로 없으면 출고 때 사입으로 보내요.`)) {
+                            alert('주문 업로드가 취소되었습니다.');
+                            e.target.value = '';
+                            return;
+                        }
+                        batchOrders.forEach(o => { o.stock_check_skipped = true; });
+                    } else
                     // 접수 전 확인표: 재고 있는 상품은 (킵) 자동, 같은 받는분인데 (합)이 없으면 물어봄 (hap-keep.js)
                     if (!(await hkExcelConfirm(batchOrders, batchRows))) {
                         alert('주문 업로드가 취소되었습니다.');
@@ -4413,7 +4432,12 @@
                     let savedOrders = batchOrders.map(o => ({ ...o, created_at: new Date().toISOString() }));
                     if (supabaseClient) {
                         // 한 번에 저장되므로 오류 시 일부만 들어가는 일 없이 전체가 취소됩니다.
-                        const { data, error } = await supabaseClient.from('orders').insert(batchOrders).select();
+                        let { data, error } = await supabaseClient.from('orders').insert(batchOrders).select();
+                        // 'stock_check_skipped' 칸을 만드는 SQL 실행 전이면 그 표시만 빼고 다시 저장
+                        if (error && skipStock && /stock_check_skipped/.test(error.message || '')) {
+                            batchOrders.forEach(o => { delete o.stock_check_skipped; });
+                            ({ data, error } = await supabaseClient.from('orders').insert(batchOrders).select());
+                        }
                         if (error) {
                             alert('주문 저장 중 오류가 발생하여 업로드가 취소되었습니다.\n\n' + dbErrorMessage(error));
                             e.target.value = '';
@@ -5869,7 +5893,7 @@
                 <tr class="hover:bg-slate-100/60 transition ${rowBg} ${newGroup ? 'border-t-2 border-slate-200' : ''}">
                     <td class="p-3 text-center"><input type="checkbox" value="${id}" class="admin-chk-item rounded border-slate-300"></td>
                     <td class="p-3 font-mono font-black text-indigo-700 whitespace-nowrap">
-                        ${escapeHtml(orderNoLabel(o, groups))}${isHidden ? ' <span class="px-1.5 py-0.5 rounded bg-slate-500 text-white text-[10px] font-bold align-middle">숨김</span>' : ''}${(groups[o.order_no] || {}).total > 1 ? ' <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold align-middle" title="같은 주문 번호로 묶여 한 번에 출고되는 상품">합배송</span>' : ''}
+                        ${escapeHtml(orderNoLabel(o, groups))}${isHidden ? ' <span class="px-1.5 py-0.5 rounded bg-slate-500 text-white text-[10px] font-bold align-middle">숨김</span>' : ''}${(groups[o.order_no] || {}).total > 1 ? ' <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold align-middle" title="같은 주문 번호로 묶여 한 번에 출고되는 상품">합배송</span>' : ''}${o.stock_check_skipped ? ' <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold align-middle" title="셀러가 [재고 확인 없이 바로 접수]로 올린 엑셀 주문. (킵)·(합)은 셀러가 적은 그대로">재고확인 생략</span>' : ''}
                         ${o.seller_order_no != null ? `<span class="block text-[10px] font-normal text-slate-400" title="셀러 화면에 보이는 번호">셀러 #${escapeHtml(sellerNoLabel(o, groups))}</span>` : ''}
                         ${orderTypeBadgeHtml(o)}${isAdminAddedOrder(o) ? ' <span class="inline-block mt-1 px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-700 text-[10px] font-bold whitespace-nowrap" title="관리자가 주문 추가 접수로 대신 등록한 주문">관리자 추가</span>' : ''}
                     </td>
