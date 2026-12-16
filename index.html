@@ -1061,6 +1061,7 @@
                         <span class="font-black">✏️ [선택수정] 사용법</span>
                         <span><b class="px-1.5 py-0.5 rounded bg-white border border-indigo-200">1개만 체크</b> → 그 주문 하나 수정 · 합배송 건이면 <b>그 상품만 부분출고</b>로 빼기</span>
                         <span><b class="px-1.5 py-0.5 rounded bg-white border border-indigo-200">2개 이상 체크</b> → <b>합배송으로 묶기</b> / 묶인 것 <b>부분출고로 풀기</b></span>
+                        <span>· 매장 접수건은 <b>택배 유형(일반 ↔ 당일)</b>도 바꿀 수 있어요</span>
                     </div>
 
                     <!-- 업체별 접수 현황: 접수대기/접수완료 업체 목록 + 누르면 그 업체 주문만 조회 -->
@@ -1989,6 +1990,15 @@
                     <span class="block mt-1 text-[11px] text-slate-500">(합)을 떼고 각자 번호를 받습니다. 준비된 상품부터 따로 출고할 수 있습니다.</span>
                 </button>
             </div>
+            <!-- 관리자: 체크한 매장·사무실 접수건의 택배 유형 한꺼번에 바꾸기 -->
+            <div id="combine-type-box" class="hidden px-4 py-3 rounded-xl border-2 border-teal-200 bg-teal-50/50 space-y-2">
+                <p class="text-sm font-black text-teal-800">🚚 택배 유형 바꾸기 <span id="combine-type-sub" class="text-[11px] font-bold text-slate-500"></span></p>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" id="btn-type-post" onclick="applyOrderTypeChange('store_post')" class="py-2 rounded-lg border-2 border-rose-200 bg-white hover:border-rose-400 hover:bg-rose-50 text-rose-700 text-xs font-black">📮 모두 일반(우체국)택배로</button>
+                    <button type="button" id="btn-type-sameday" onclick="applyOrderTypeChange('store_sameday')" class="py-2 rounded-lg border-2 border-teal-200 bg-white hover:border-teal-400 hover:bg-teal-50 text-teal-700 text-xs font-black">🚚 모두 당일택배로</button>
+                </div>
+                <p id="combine-type-note" class="text-[11px] text-slate-500"></p>
+            </div>
             <p class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">💡 주소·상품명·메모처럼 <b>내용을 고치려면</b> 창을 닫고 <b>1개만 체크</b>한 뒤 [선택수정]을 누르세요.</p>
             <div class="flex justify-end">
                 <button type="button" onclick="closeCombineModal()" class="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 font-bold text-xs rounded-lg">닫기</button>
@@ -2064,6 +2074,16 @@
             <form onsubmit="handleEditOrderSubmit(event)" class="space-y-4">
                 <input type="hidden" id="edit-order-id">
                 <div id="eo-combine-box" class="hidden flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs"></div>
+                <!-- 관리자: 택배 유형 바꾸기 (매장·사무실 접수건만, 일반(우체국)택배 ↔ 당일택배) -->
+                <div id="eo-type-box" class="hidden px-3 py-2.5 rounded-lg border border-teal-200 bg-teal-50/50 text-xs space-y-2">
+                    <input type="hidden" id="eo-order-type">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-black text-slate-800">🚚 택배 유형</span>
+                        <button type="button" data-eo-type="store_post" onclick="setEditOrderType('store_post')" class="eo-type-btn flex-1 min-w-[140px] py-2 rounded-lg border-2 text-xs font-black transition">📮 일반(우체국)택배</button>
+                        <button type="button" data-eo-type="store_sameday" onclick="setEditOrderType('store_sameday')" class="eo-type-btn flex-1 min-w-[140px] py-2 rounded-lg border-2 text-xs font-black transition">🚚 당일택배</button>
+                    </div>
+                    <p id="eo-type-note" class="text-[11px] text-slate-500"></p>
+                </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
@@ -4531,9 +4551,61 @@
                     : '<span><b>배송 방식:</b> 단독 주문 · 합배송으로 묶으려면 목록에서 같이 보낼 주문을 2개 이상 체크하고 [선택수정]을 누르세요.</span>';
             }
 
+            // 관리자: 매장·사무실 접수건은 택배 유형(일반(우체국) ↔ 당일) 바꾸기
+            const tbox = document.getElementById('eo-type-box');
+            const showType = currentRole === 'admin' && store;
+            tbox.classList.toggle('hidden', !showType);
+            document.getElementById('eo-order-type').value = showType ? orderTypeOf(order) : '';
+            if (showType) {
+                const locked = order.ship_status === '출고완료';
+                document.querySelectorAll('.eo-type-btn').forEach(b => { b.disabled = locked; });
+                const mates = orderTypeMates([order.id]).filter(id => id !== order.id);
+                document.getElementById('eo-type-note').innerText = locked
+                    ? '이미 출고완료된 주문이라 택배 유형을 바꿀 수 없습니다.'
+                    : '바꿀 유형을 누른 뒤 [수정 저장하기]를 누르세요.' + (mates.length ? ` 합배송으로 묶인 상품 ${mates.length}개도 같이 바뀝니다.` : '');
+                setEditOrderType(orderTypeOf(order));
+            }
+
             document.getElementById('edit-modal').classList.remove('hidden');
             document.getElementById('edit-modal').classList.add('flex');
             lucide.createIcons();
+        }
+
+        // 수정창 택배 유형 버튼 (저장은 [수정 저장하기] 때)
+        function setEditOrderType(type) {
+            document.getElementById('eo-order-type').value = type;
+            const on = { store_post: 'border-rose-400 bg-rose-50 text-rose-800 shadow', store_sameday: 'border-teal-400 bg-teal-50 text-teal-800 shadow' };
+            document.querySelectorAll('.eo-type-btn').forEach(b => {
+                const t = b.dataset.eoType;
+                b.className = `eo-type-btn flex-1 min-w-[140px] py-2 rounded-lg border-2 text-xs font-black transition ${t === type ? on[t] : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300'} ${b.disabled ? 'opacity-50 cursor-not-allowed' : ''}`;
+            });
+        }
+
+        // 택배 유형을 바꿀 상품: 고른 상품 + 같은 합배송 묶음의 상품 (묶음 안에서 유형이 섞이지 않게)
+        // 매장·사무실 접수건(일반/당일)만, 출고완료 상품은 빼고
+        function orderTypeMates(ids) {
+            const picked = ids.map(id => ordersMaster.find(o => o.id === id)).filter(o => o && isStoreOrder(o) && o.ship_status !== '출고완료');
+            const groups = getOrderGroups();
+            const nos = new Set(picked.filter(o => o.order_no != null && isCombinedOrder(o, groups)).map(o => String(o.order_no)));
+            const out = new Set(picked.map(o => o.id));
+            ordersMaster.forEach(o => {
+                if (o.order_no != null && nos.has(String(o.order_no)) && isStoreOrder(o) && o.ship_status !== '출고완료') out.add(o.id);
+            });
+            return Array.from(out);
+        }
+
+        // 택배 유형 저장 (관리자만, 트리거가 셀러의 유형 변경은 막음)
+        async function saveOrderType(ids, type) {
+            const targets = ids.filter(id => { const o = ordersMaster.find(x => x.id === id); return o && orderTypeOf(o) !== type; });
+            if (!targets.length) return { count: 0 };
+            const updated = [];
+            for (let i = 0; i < targets.length; i += 200) {
+                const { data, error } = await supabaseClient.from('orders').update({ order_type: type }).in('id', targets.slice(i, i + 200)).select();
+                if (error) return { error };
+                updated.push(...(data || []));
+            }
+            replaceOrders(updated);
+            return { count: updated.filter(r => r.order_type === type).length };
         }
 
         function closeEditModal() {
@@ -4630,7 +4702,16 @@
             } else {
                 Object.assign(ordersMaster[orderIndex], updatedData);
             }
-            alert('주문 내역이 성공적으로 수정되었습니다.');
+            // 관리자: 택배 유형도 바뀌었으면 저장 (합배송 묶음은 같이)
+            const newType = document.getElementById('eo-order-type').value;
+            let typeMsg = '';
+            if (currentRole === 'admin' && supabaseClient && (newType === 'store_post' || newType === 'store_sameday') && orderTypeOf(ordersMaster[orderIndex]) !== newType) {
+                const r = await saveOrderType(orderTypeMates([orderId]), newType);
+                typeMsg = r.error
+                    ? '\n\n⚠️ 택배 유형은 바꾸지 못했습니다: ' + dbErrorMessage(r.error)
+                    : `\n\n택배 유형을 [${newType === 'store_sameday' ? '당일택배' : '일반(우체국)택배'}]로 바꿨습니다.` + (r.count > 1 ? ` (합배송 상품 ${r.count}개 모두)` : '');
+            }
+            alert('주문 내역이 성공적으로 수정되었습니다.' + typeMsg);
             closeEditModal();
 
             if (currentRole === 'seller') renderSellerTable();
@@ -6042,6 +6123,17 @@
             document.getElementById('btn-combine').disabled = sellers.size > 1 || blocked.length > 0 || list.length < 2 || (asSeller && people.size > 1);
             document.getElementById('btn-split').disabled = blocked.length > 0;
             ['btn-combine', 'btn-split'].forEach(id => document.getElementById(id).classList.toggle('opacity-40', document.getElementById(id).disabled));
+            // 관리자: 매장·사무실 접수건 택배 유형 한꺼번에 바꾸기
+            const storeList = list.filter(o => isStoreOrder(o));
+            const typeBox = document.getElementById('combine-type-box');
+            typeBox.classList.toggle('hidden', asSeller || !storeList.length);
+            if (!asSeller && storeList.length) {
+                const can = storeList.filter(o => o.ship_status !== '출고완료');
+                const skip = list.length - can.length;
+                document.getElementById('combine-type-sub').innerText = `(일반 ${storeList.filter(o => orderTypeOf(o) === 'store_post').length}개 · 당일 ${storeList.filter(o => orderTypeOf(o) === 'store_sameday').length}개)`;
+                document.getElementById('combine-type-note').innerText = (skip ? `풀필먼트·보관요청·출고완료 ${skip}개는 그대로 둡니다. ` : '') + '합배송으로 묶인 상품은 묶음 전체가 같이 바뀝니다.';
+                ['btn-type-post', 'btn-type-sameday'].forEach(id => { const b = document.getElementById(id); b.disabled = !can.length; b.classList.toggle('opacity-40', !can.length); });
+            }
             document.getElementById('combine-modal').classList.remove('hidden');
             document.getElementById('combine-modal').classList.add('flex');
             lucide.createIcons();
@@ -6050,6 +6142,20 @@
             document.getElementById('combine-modal').classList.add('hidden');
             document.getElementById('combine-modal').classList.remove('flex');
         }
+        // 관리자: [선택수정] 2개 이상 → 택배 유형 한꺼번에 바꾸기
+        async function applyOrderTypeChange(type) {
+            const ids = orderTypeMates(combineIds);
+            const label = type === 'store_sameday' ? '당일택배' : '일반(우체국)택배';
+            const n = ids.filter(id => orderTypeOf(ordersMaster.find(o => o.id === id)) !== type).length;
+            if (!n) { alert(`선택한 매장 접수건은 이미 모두 [${label}]입니다.`); return; }
+            if (!confirm(`매장 접수건 ${n}개를 [${label}]로 바꿀까요?\n\n엑셀의 '${type === 'store_sameday' ? '당일택배 접수건 (당택)' : '일반택배 접수건 (일반)'}' 시트로 옮겨집니다.`)) return;
+            const r = await saveOrderType(ids, type);
+            if (r.error) { alert('저장 중 오류가 발생했습니다.\n\n' + dbErrorMessage(r.error)); return; }
+            closeCombineModal();
+            renderAdminTable();
+            alert(`${r.count}개 상품을 [${label}]로 바꿨습니다.`);
+        }
+
         async function applyCombine(mode, ids = combineIds) {
             if (!ids.length) return;
             if (blockEditIfShipClosed()) return;   // 창을 7시 전에 열어 둔 경우
