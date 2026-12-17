@@ -18,13 +18,14 @@ const LIB = {
 const ids = { seller: '00000000-0000-0000-0000-00000000000a', admin: '00000000-0000-0000-0000-0000000000ad' };
 const users = {
   'seller@x.com': { id: ids.seller, pw: 'password1', profile: { id: ids.seller, email: 'seller@x.com', company: '가나 샵', name: '김', phone: '010-1111-2222', role: 'seller', status: 'approved', created_at: '2026-09-01T00:00:00Z' } },
+  'lami@x.com': { id: 'l1', pw: 'x', profile: { id: 'l1', email: 'lami@x.com', company: '라미 다이아', name: '라', phone: '010-5555-6666', role: 'seller', status: 'approved', created_at: '2026-09-01T00:00:00Z' } },
   'admin@x.com': { id: ids.admin, pw: 'adminpass1', profile: { id: ids.admin, email: 'admin@x.com', company: '밤낮', name: '관리', phone: '', role: 'admin', status: 'approved', created_at: '2026-08-01T00:00:00Z' } },
 };
 const tables = {
   orders: [{ id: 'ORD-1', seller_id: ids.seller, seller_company: '가나 샵', sender_name: '밤낮딜리버리(가나 샵)', recipient: '홍길동', phone: '010-2222-3333', address: '서울', product: '티셔츠', status: '접수대기', ship_status: '미출고', order_type: 'fulfillment', order_no: 1, item_no: 1, seller_order_no: 1, created_at: new Date().toISOString() },
     { id: 'ORD-2', seller_id: ids.seller, seller_company: '가나 샵', sender_name: '밤낮딜리버리(가나 샵)', recipient: '테스트고객', phone: '010-4444-5555', address: '부산', product: '테스트상품', status: '접수대기', ship_status: '미출고', order_type: 'fulfillment', order_no: 2, item_no: 1, seller_order_no: 2, created_at: '2026-11-11T03:42:00Z', origin_created_at: '2026-11-08T06:45:00Z' }],
   couriers: [{ id: 'c1', name: '우체국택배', sort_order: 1 }],
-  address_book: [], pickup_requests: [{ id: 'p1', seller_id: ids.admin, seller_company: '에이치제이', orderer_name: '에이치제이', orderer_phone: '01068626822', store_name: '엑시토', store_location: '벨포스트 3층 12호', store_phone: '01075049991', prepay: true, prepay_misong: false, agreed: true, memo: '비회원 간단접수 #5 오늘 픽업 부탁드립니다', status: '확인', created_at: new Date().toISOString(), origin_created_at: '2026-11-08T06:45:00Z', handled_at: '2026-11-11T09:00:00Z' }], settlements: [], settle_contacts: [{ company: '더쿠네', phone: '01041202611', memo: null }, { company: '라미다이아', phone: '01091373791', memo: null }, { company: '새봄상회', phone: '01012345678', memo: '회원가입 자동 등록' }, { company: '리베흐', phone: '01096771203', memo: null }, { company: '모먼트아', phone: '01053585525', memo: null }, { company: '하늘샵', phone: null, memo: '회원가입 자동 등록' }],
+  address_book: [], pickup_requests: [{ id: 'p1', seller_id: ids.admin, seller_company: '에이치제이', orderer_name: '에이치제이', orderer_phone: '01068626822', store_name: '엑시토', store_location: '벨포스트 3층 12호', store_phone: '01075049991', prepay: true, prepay_misong: false, agreed: true, memo: '비회원 간단접수 #5 오늘 픽업 부탁드립니다', status: '확인', created_at: new Date().toISOString(), origin_created_at: '2026-11-08T06:45:00Z', handled_at: '2026-11-11T09:00:00Z' }], settlements: [], settle_contacts: [{ company: '더쿠네', phone: '01041202611', memo: null }, { company: '라미다이아', phone: '01091373791', memo: null }, { company: '새봄상회', phone: '01041202611', memo: '회원가입 자동 등록' }, { company: '리베흐', phone: '01096771203', memo: null }, { company: '모먼트아', phone: '01053585525', memo: null }, { company: '하늘샵', phone: null, memo: '회원가입 자동 등록' }],
   shipments: [], admin_hidden_orders: [], admin_separate_orders: [],
 };
 let nextShipId = 1;
@@ -139,8 +140,21 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   await card.screenshot({ path: path.join(__dirname, 'out', `settle-auto-${OUT}.png`) });
   if (OUT === 'after') {
     const t = (await card.textContent()).replace(/\s+/g, ' ');
-    check('설명에 승인하면 자동 추가 안내', t.includes('[승인]하면'), t.slice(0, 200));
+    check('설명에 승인하면 자동 추가 안내', t.includes('[승인]하면 자동으로 추가'), t.slice(0, 200));
     check('자동 등록 줄에 [회원가입] 표시 2곳', await page.locator('#settle-contact-list .settle-auto-tag').count() === 2);
+    check('확인 필요 3곳 (같은 번호 2 + 가입 번호 다름 1)', await page.locator('#settle-contact-list .settle-issue').count() === 3);
+    check('확인 필요 버튼', (await page.textContent('#settle-issue-btn')).includes('3곳'));
+    await page.click('#settle-issue-btn'); await page.waitForTimeout(200);
+    check('확인 필요만 보기 = 3줄', await page.locator('#settle-contact-list tr').count() === 3);
+    await card.screenshot({ path: path.join(__dirname, 'out', `settle-auto-after-issues.png`) });
+    await page.click('#settle-issue-btn'); await page.waitForTimeout(200);
+    await page.locator('#settle-contact-list button[data-company="라미다이아"]:has-text("가입 번호로 바꾸기")').click(); await page.waitForTimeout(500);
+    check('가입 번호로 바꿈', tables.settle_contacts.find(c => c.company === '라미다이아').phone === '01055556666');
+    await page.locator('#settle-contact-list button[data-company="새봄상회"]:has-text("그대로 두기")').click(); await page.waitForTimeout(500);
+    check('그대로 두기 저장', !!tables.settle_contacts.find(c => c.company === '새봄상회').check_ok);
+    check('그대로 두기 후 새봄상회 표시 사라짐', await page.locator('#settle-contact-list tr:has(input[data-company="새봄상회"]) .settle-issue').count() === 0);
+    check('같은 번호 짝(더쿠네)도 함께 사라짐', await page.locator('#settle-contact-list .settle-issue').count() === 0);
+    check('확인 필요 버튼 숨김', await page.locator('#settle-issue-btn').isHidden());
   }
   check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
   await browser.close();

@@ -9,6 +9,8 @@ const SETTLE_PAGE_PATH = '/settle';
 const SETTLE_RESULT_MESSAGE = { '청구': '입금 부탁드립니다.', '이월': '결제완료, 잔여금입니다.', '영수': '결제완료' };
 
 let settleContacts = [];          // [{company, phone, memo}]
+let settleSignupProfiles = [];    // 승인된 셀러 회원가입 정보 [{company, phone}] — 연락처 표 '확인 필요' 비교용
+let settleContactIssueOnly = false; // 연락처 표: '확인 필요'만 보기
 let settleContactChecked = new Set(); // 연락처 표에서 공지 문자 보낼 업체 (정산서와 상관없음)
 let settleMsgMode = 'settle';     // 문자 창: 'settle' = 위 정산서 표, 'notice' = 연락처 표(일반 공지), 'unpaid' = 미납 업체 표
 let settleExcelRows = null;       // 엑셀에서 읽은 정산서 (정산일 무관 전체)
@@ -153,6 +155,10 @@ async function fetchSettleContacts() {
         return;
     }
     settleContacts = data;
+    // 회원가입(승인된 셀러) 연락처: 같은 상호인데 번호가 다른 곳을 찾는 데 씁니다.
+    const prof = await fetchAllRows(() =>
+        supabaseClient.from('profiles').select('company,phone,role,status').eq('role', 'seller').eq('status', 'approved'));
+    settleSignupProfiles = prof.error ? [] : (prof.data || []);
     renderSettleContacts();
     renderSettleTable();
 }
@@ -163,15 +169,91 @@ function settleContactPhone(company) {
     return c ? c.phone : null;
 }
 
+// 확인이 필요한 연락처 줄
+//  same  : 같은 번호가 다른 상호로도 등록됨 → [그 상호들]
+//  signup: 같은 상호로 회원가입했는데 가입 번호가 다름 → [가입 번호들]
+//  sig   : [그대로 두기]를 누른 내용과 같으면 다시 표시하지 않기 위한 표시값
+function settleContactIssue(c) {
+    const same = c.phone ? settleContacts.filter(x => x.company !== c.company && x.phone === c.phone).map(x => x.company).sort() : [];
+    const key = settleNorm(c.company);
+    const signup = [...new Set(settleSignupProfiles
+        .filter(p => settleNorm(p.company) === key)
+        .map(p => settlePhone(p.phone))
+        .filter(ph => ph && ph !== c.phone))].sort();
+    if (!same.length && !signup.length) return null;
+    const sig = `P:${c.phone || ''}|S:${same.join(',')}|G:${signup.join(',')}`;
+    if (c.check_ok === sig) return null;
+    return { same, signup, sig };
+}
+
+function settleIssueHtml(c, issue) {
+    if (!issue) return '';
+    const b = (label, fn, cls) => `<button data-company="${escapeHtml(c.company)}" onclick="${fn}" class="px-2 py-0.5 rounded border text-[11px] font-bold ${cls}">${label}</button>`;
+    const lines = [];
+    if (issue.same.length) lines.push(`<div>⚠️ <b>번호가 같은 다른 상호:</b> ${issue.same.map(n => `<a href="javascript:void(0)" data-company="${escapeHtml(n)}" onclick="settleShowContact(this.dataset.company)" class="underline">${escapeHtml(n)}</a>`).join(', ')} <span class="font-normal text-amber-700">→ 같은 업체면 둘 중 하나를 [삭제]하세요</span></div>`);
+    if (issue.signup.length) lines.push(`<div>⚠️ <b>회원가입 번호가 달라요:</b> ${issue.signup.map(settlePhoneLabel).join(', ')}
+        ${issue.signup.length === 1 ? b('가입 번호로 바꾸기', 'useSettleSignupPhone(this.dataset.company)', 'bg-white border-amber-300 text-amber-800 hover:bg-amber-100') : ''}</div>`);
+    return `<div class="settle-issue mt-1 p-1.5 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1 font-normal">${lines.join('')}
+        <div>${b('그대로 두기', 'keepSettleContact(this.dataset.company)', 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100')}</div></div>`;
+}
+
+function toggleSettleIssueOnly() {
+    settleContactIssueOnly = !settleContactIssueOnly;
+    renderSettleContacts();
+}
+
+// [그대로 두기]: 지금 내용 그대로 괜찮다고 기록 → 표시가 사라짐 (번호나 상호가 또 바뀌면 다시 표시)
+async function keepSettleContact(company) {
+    const c = settleContacts.find(x => x.company === company);
+    const issue = c && settleContactIssue(c);
+    if (!issue) return;
+    const { error } = await supabaseClient.from('settle_contacts').update({ check_ok: issue.sig }).eq('company', company);
+    if (error) { alert('저장 실패: ' + dbErrorMessage(error) + '\n\n(Supabase에서 supabase/settle_contact_auto.sql 을 실행했는지 확인해주세요)'); return; }
+    c.check_ok = issue.sig;
+    // 같은 번호로 묶인 다른 상호도 (가입 번호 문제가 없으면) 함께 '그대로 두기'
+    for (const name of issue.same) {
+        const o = settleContacts.find(x => x.company === name);
+        const oi = o && settleContactIssue(o);
+        if (!oi || oi.signup.length) continue;
+        const r = await supabaseClient.from('settle_contacts').update({ check_ok: oi.sig }).eq('company', name);
+        if (!r.error) o.check_ok = oi.sig;
+    }
+    renderSettleContacts();
+}
+
+// [가입 번호로 바꾸기]
+async function useSettleSignupPhone(company) {
+    const c = settleContacts.find(x => x.company === company);
+    const issue = c && settleContactIssue(c);
+    if (!issue || issue.signup.length !== 1) return;
+    const phone = issue.signup[0];
+    if (!confirm(`[${company}] 연락처를 회원가입 번호로 바꿀까요?\n\n지금: ${settlePhoneLabel(c.phone) || '(없음)'}\n바꿀 번호: ${settlePhoneLabel(phone)}`)) return;
+    const { error } = await supabaseClient.from('settle_contacts').update({ phone, updated_at: new Date().toISOString() }).eq('company', company);
+    if (error) { alert('저장 실패: ' + dbErrorMessage(error)); return; }
+    c.phone = phone;
+    renderSettleContacts();
+    renderSettleTable();
+}
+
 function renderSettleContacts() {
     if (settleUnpaidRows.length) renderSettleUnpaid(); // 연락처가 바뀌면 미납 표의 연락처·체크칸도 다시 그림
     const keyword = settleNorm(document.getElementById('settle-contact-search').value);
     const withPhone = settleContacts.filter(c => c.phone).length;
     document.getElementById('settle-contact-count').textContent =
         `총 ${settleContacts.length}곳 · 연락처 있음 ${withPhone} · 없음 ${settleContacts.length - withPhone}`;
+    const issues = new Map();
+    settleContacts.forEach(c => { const i = settleContactIssue(c); if (i) issues.set(c.company, i); });
+    const issueBtn = document.getElementById('settle-issue-btn');
+    if (issueBtn) {
+        issueBtn.classList.toggle('hidden', !issues.size && !settleContactIssueOnly);
+        issueBtn.textContent = settleContactIssueOnly ? `전체 보기 (확인 필요 ${issues.size}곳)` : `⚠️ 확인 필요 ${issues.size}곳만 보기`;
+        issueBtn.classList.toggle('bg-amber-50', !settleContactIssueOnly);
+        issueBtn.classList.toggle('bg-slate-100', settleContactIssueOnly);
+    }
 
     const list = settleContacts.filter(c =>
-        !keyword || settleNorm(c.company).includes(keyword) || String(c.phone || '').includes(keyword.replace(/\D/g, '') || '@@'));
+        (!settleContactIssueOnly || issues.has(c.company)) &&
+        (!keyword || settleNorm(c.company).includes(keyword) || String(c.phone || '').includes(keyword.replace(/\D/g, '') || '@@')));
     settleContactShown = list;
     settleUpdateNoticeButton();
     const tbody = document.getElementById('settle-contact-list');
@@ -188,8 +270,8 @@ function renderSettleContacts() {
         <tr class="hover:bg-slate-50 ${settleContactChecked.has(c.company) ? 'bg-amber-50/60' : ''}">
             <td class="p-2.5"><input type="checkbox" data-company="${escapeHtml(c.company)}" ${c.phone ? '' : 'disabled title="연락처가 없어 문자를 보낼 수 없습니다"'}
                 ${settleContactChecked.has(c.company) ? 'checked' : ''} onchange="toggleSettleContactCheck(this.dataset.company, this.checked)" class="w-4 h-4 align-middle cursor-pointer disabled:cursor-not-allowed"></td>
-            <td class="p-2.5 font-bold">${escapeHtml(c.company)}${c.memo === '회원가입 자동 등록' ? ' <span class="settle-auto-tag ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold" title="셀러 회원가입을 승인할 때 자동으로 추가된 거래처입니다">회원가입</span>' : ''}</td>
-            <td class="p-2.5">
+            <td class="p-2.5 font-bold">${escapeHtml(c.company)}${c.memo === '회원가입 자동 등록' ? ' <span class="settle-auto-tag ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold" title="셀러 회원가입을 승인할 때 자동으로 추가된 거래처입니다">회원가입</span>' : ''}${settleIssueHtml(c, issues.get(c.company))}</td>
+            <td class="p-2.5 align-top">
                 <input type="text" value="${escapeHtml(settlePhoneLabel(c.phone))}" placeholder="연락처 없음"
                     data-company="${escapeHtml(c.company)}" onchange="saveSettleContactPhone(this)"
                     class="w-36 px-2 py-1 border rounded text-xs ${c.phone ? '' : 'bg-rose-50 border-rose-200'}">
