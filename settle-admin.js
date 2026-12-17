@@ -188,7 +188,7 @@ function renderSettleContacts() {
         <tr class="hover:bg-slate-50 ${settleContactChecked.has(c.company) ? 'bg-amber-50/60' : ''}">
             <td class="p-2.5"><input type="checkbox" data-company="${escapeHtml(c.company)}" ${c.phone ? '' : 'disabled title="연락처가 없어 문자를 보낼 수 없습니다"'}
                 ${settleContactChecked.has(c.company) ? 'checked' : ''} onchange="toggleSettleContactCheck(this.dataset.company, this.checked)" class="w-4 h-4 align-middle cursor-pointer disabled:cursor-not-allowed"></td>
-            <td class="p-2.5 font-bold">${escapeHtml(c.company)}</td>
+            <td class="p-2.5 font-bold">${escapeHtml(c.company)}${c.memo === '회원가입 자동 등록' ? ' <span class="settle-auto-tag ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold" title="셀러 회원가입을 승인할 때 자동으로 추가된 거래처입니다">회원가입</span>' : ''}</td>
             <td class="p-2.5">
                 <input type="text" value="${escapeHtml(settlePhoneLabel(c.phone))}" placeholder="연락처 없음"
                     data-company="${escapeHtml(c.company)}" onchange="saveSettleContactPhone(this)"
