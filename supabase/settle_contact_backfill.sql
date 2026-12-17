@@ -13,6 +13,8 @@ select distinct on (public.settle_norm(p.company))
    and trim(coalesce(p.company, '')) not in ('', '미등록')
    and not exists (select 1 from public.settle_contacts c
                     where public.settle_norm(c.company) = public.settle_norm(p.company))
+   and (public.settle_phone(p.phone) is null
+        or not exists (select 1 from public.settle_contacts c where c.phone = public.settle_phone(p.phone)))
  order by public.settle_norm(p.company), p.created_at
 on conflict (company) do nothing;
 

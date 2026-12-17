@@ -3,6 +3,7 @@
 -- Supabase 대시보드 > SQL Editor 에 전체를 붙여넣고 [Run] 하세요. (여러 번 실행해도 안전합니다)
 --  - 셀러를 [승인] 하는 순간 그 업체 상호·휴대폰 번호가 정산 거래처 연락처에 들어갑니다.
 --  - 이미 같은 상호가 있으면(띄어쓰기·영문 대소문자만 다른 것도 같은 상호) 새로 만들지 않습니다.
+--  - 상호가 달라도 같은 휴대폰 번호가 이미 있으면 새로 만들지 않습니다.
 --    그 상호에 연락처가 비어 있을 때만 가입 연락처로 채우고, 이미 있는 연락처는 절대 바꾸지 않습니다.
 --  - 자동으로 들어간 줄은 메모에 '회원가입 자동 등록' 이라고 남습니다.
 --  - settlement.sql 을 먼저 실행한 상태여야 합니다.
@@ -58,6 +59,10 @@ begin
      limit 1;
 
     if v_found is null then
+        -- 상호는 달라도 같은 휴대폰 번호가 이미 등록돼 있으면 같은 업체로 보고 추가하지 않음 (2026-12-17 대표님 요청)
+        if v_phone is not null and exists (select 1 from public.settle_contacts c where c.phone = v_phone) then
+            return new;
+        end if;
         insert into public.settle_contacts (company, phone, memo, updated_at)
         values (v_company, v_phone, '회원가입 자동 등록', now())
         on conflict (company) do nothing;
