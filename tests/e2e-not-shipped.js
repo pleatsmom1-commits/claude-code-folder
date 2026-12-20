@@ -161,6 +161,7 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   await listCard.scrollIntoViewIfNeeded();
   await page.evaluate(() => { document.getElementById('seller-order-scroll').scrollLeft = 99999; });
   await listCard.screenshot({ path: path.join(OUT, process.env.SHOT || 'not_shipped.png') });
+  if (!process.env.BEFORE) { check('추가 출고 안내문 보임', await page.locator('#extra-ship-note').isVisible()); await page.evaluate(() => { document.getElementById('seller-order-scroll').scrollLeft = 0; }); await listCard.screenshot({ path: path.join(OUT, 'after_top.png'), clip: undefined }); await page.evaluate(() => { document.getElementById('seller-order-scroll').scrollLeft = 99999; }); }
   if (!process.env.BEFORE) {
     const st = id => page.locator(`#seller-order-list tr:has(input[value="${id}"]) td`).nth(12).innerText();
     check('어제 송장 없음 → 미출고', (await st('ORD-A')).includes('미출고') && (await st('ORD-H2')).includes('미출고'));
