@@ -703,6 +703,8 @@
                             <option value="all">접수상태 전체</option>
                             <option value="접수대기">접수대기</option>
                             <option value="접수완료">접수완료</option>
+                            <option value="미출고">미출고 (송장 없음)</option>
+                            <option value="재접수됨">재접수됨</option>
                         </select>
                         <select id="history-ship" class="ship-ui px-2 py-1.5 border rounded-lg text-xs bg-white">
                             <option value="all">출고상태 전체</option>
@@ -2488,6 +2490,8 @@
                     <h3 class="text-lg font-black text-slate-900">🔁 미출고 주문 다시 접수</h3>
                     <p class="text-xs text-slate-500 mt-1 leading-relaxed">접수완료됐지만 <b class="text-orange-600">아직 출고되지 않은(송장번호 없는) 고객풀필먼트 주문</b>이에요. (최근 7일)<br>
                         다시 보낼 주문을 체크하고 아래 버튼을 누르면 <b>같은 내용으로 새로 접수</b>됩니다. 새 주문은 <b>접수대기</b>로 들어가고 밤낮 전달메세지 앞에 <b>[재접수]</b>가 붙어요.</p>
+                    <p class="mt-2 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[12px] font-bold text-rose-700 leading-relaxed">⚠️ 한 번 재접수한 날짜의 주문건은 재접수가 불가능합니다.<br>
+                        <span class="font-medium text-rose-600">다시 접수한 새 주문(NO.)이 또 출고되지 않으면, 그 <b>새 주문</b>으로 다시 접수해 주세요.</span></p>
                 </div>
                 <button type="button" onclick="closeRedoModal()" class="shrink-0 text-slate-400 hover:text-slate-600 text-xl font-bold leading-none">✕</button>
             </div>
@@ -4731,6 +4735,43 @@
             return `<span class="px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap ${cls}">${escapeHtml(status)}</span>`;
         }
 
+        // =====================================================================
+        // 셀러 화면 '미출고' 표시 (대표님 요청 2026-12-20)
+        //  접수완료된 고객풀필먼트 주문인데 그 출고일 송장이 이미 들어왔는데도(같은 출고일 다른 주문에 송장 있음)
+        //  또는 출고일이 지났는데도 송장번호가 없으면, 셀러 화면에서 '접수완료' 대신 빨간 '미출고'로 보여 줍니다.
+        //  DB 의 접수상태(status)는 그대로 '접수완료' — 관리자 화면·재고출고·엑셀·정산은 바뀌지 않습니다.
+        //  출고일: 15시 전 접수 = 그날, 15시 이후 접수 = 다음 날 (택배출고 작업 07~15시)
+        // =====================================================================
+        function sellerShipDayOf(o) {
+            const t = new Date(o.created_at);
+            if (isNaN(t.getTime())) return '';
+            const day = kstDateString(t);
+            return Number(getKstParts(t).hh) >= 15 ? shiftDate(day, { days: 1 }) : day;
+        }
+        function isSellerNotShipped(o) {
+            if (!o || o.status !== '접수완료' || orderTypeOf(o) !== 'fulfillment') return false;
+            if (o.tracking_no || o.ship_status === '출고완료') return false;
+            const shipDay = sellerShipDayOf(o);
+            if (!shipDay) return false;
+            if (kstDateString() > shipDay) return true;   // 출고일이 지남
+            return ordersMaster.some(x => x !== o && x.seller_id === o.seller_id && x.tracking_no
+                && orderTypeOf(x) === 'fulfillment' && sellerShipDayOf(x) === shipDay);   // 그날 송장이 들어옴
+        }
+        // 미출고였는데 셀러가 [다시 접수]로 새로 접수한 원래 주문 → '재접수됨' (새 주문 번호 안내, [다시 접수] 버튼 없음)
+        function sellerRedoneCopy(o) {
+            if (!o || o.status !== '접수완료' || orderTypeOf(o) !== 'fulfillment' || o.tracking_no || o.ship_status === '출고완료') return null;
+            return findRedoCopy(o) || null;
+        }
+        function sellerStatusOf(o) { return sellerRedoneCopy(o) ? '재접수됨' : isSellerNotShipped(o) ? '미출고' : o.status; }
+        function orderStatusBadgeForSeller(o) {
+            const copy = sellerRedoneCopy(o);
+            if (copy) return `<span class="px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap bg-slate-200 text-slate-600" title="출고되지 않아 다시 접수한 주문입니다. 새 주문 번호를 확인해 주세요.">재접수됨</span>`
+                + `<span class="block mt-1 text-[10px] text-slate-500 whitespace-nowrap">→ NO. ${escapeHtml(sellerNoLabel(copy))}</span>`;
+            if (!isSellerNotShipped(o)) return statusBadgeHtml(o.status);
+            return `<span class="px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap bg-rose-100 text-rose-700" title="접수는 완료됐지만 출고되지 않았습니다(송장번호 없음). 다시 보내려면 [다시 접수]를 눌러 주세요.">미출고</span>`
+                + `<span class="block mt-1 text-[10px] text-rose-500 whitespace-nowrap">송장 없음</span>`;
+        }
+
         // ---------------- 주문 번호 / 출고 상태 ----------------
         // 주문번호 큰 순서(최신) → 같은 주문 안에서는 상품 번호 순서
         function sortOrdersMaster() {
@@ -5136,7 +5177,7 @@
                         </td>
                         <td class="p-3 min-w-[120px] max-w-xs truncate text-amber-700 font-medium">${escapeHtml(o.bamnat_memo || '-')}</td>
                         <td class="p-3 text-slate-400 whitespace-nowrap">${escapeHtml(formatKstDateTime(o.created_at))}</td>
-                        <td class="p-3">${statusBadgeHtml(o.status)}</td>
+                        <td class="p-3">${orderStatusBadgeForSeller(o)}</td>
                         <td class="ship-ui p-3 whitespace-nowrap">${keepRow ? '<span class="text-slate-300">-</span>' : shipBadgeHtml(o, groups, false)}</td>
                         <td class="col-manage p-3 text-center">
                             ${canEdit ? `
@@ -5148,7 +5189,7 @@
                                         삭제
                                     </button>
                                 </div>
-                            ` : canRedoOrder(o) ? `
+                            ` : canRedoOrder(o) && !findRedoCopy(o) ? `
                                 <button data-id="${id}" onclick="openRedoModal(this.dataset.id)" class="px-2 py-1 bg-orange-50 border border-orange-200 text-orange-600 hover:bg-orange-100 font-bold rounded text-[11px] whitespace-nowrap" title="아직 출고되지 않은 주문을 그대로 다시 접수합니다">
                                     다시 접수
                                 </button>
@@ -5174,6 +5215,7 @@
             if (currentRole !== 'seller' || !o || o.seller_id !== currentUserId) return false;
             if (o.status !== '접수완료' || orderTypeOf(o) !== 'fulfillment') return false;
             if (o.tracking_no || o.ship_status === '출고완료') return false;
+            if (!isSellerNotShipped(o)) return false;   // 그 출고일 송장이 들어왔거나 출고일이 지난 '미출고' 주문만 (2026-12-20)
             const t = new Date(o.created_at).getTime();
             return !isNaN(t) && Date.now() - t <= REDO_DAYS * 24 * 3600 * 1000;
         }
@@ -5181,7 +5223,9 @@
         function findRedoCopy(o) {
             const n = v => String(v || '').replace(/\s/g, '').toLowerCase();
             const d = v => String(v || '').replace(/\D/g, '');
-            return ordersMaster.find(x => x.id !== o.id && x.seller_id === o.seller_id && x.status === '접수대기'
+            // 다시 접수한 주문은 접수완료가 돼도(또 미출고가 돼도) 짝으로 찾습니다 → 원래 주문을 두 번 다시 접수하지 않게 (2026-12-20)
+            return ordersMaster.find(x => x.id !== o.id && x.seller_id === o.seller_id
+                && (x.status === '접수대기' || String(x.bamnat_memo || '').trim().startsWith(REDO_TAG))
                 && n(x.recipient) === n(o.recipient) && d(x.phone) === d(o.phone) && n(x.product) === n(o.product)
                 && String(x.created_at || '') > String(o.created_at || ''));
         }
@@ -5205,7 +5249,7 @@
                     <td class="p-2 font-mono font-black ${copy ? '' : 'text-indigo-700'} whitespace-nowrap">${escapeHtml(sellerNoLabel(o, groups))}</td>
                     <td class="p-2 whitespace-nowrap">${escapeHtml(formatKstDateTime(o.created_at))}</td>
                     <td class="p-2 font-semibold whitespace-nowrap">${escapeHtml(o.recipient)}</td>
-                    <td class="p-2">${escapeHtml(o.product)}${copy ? `<span class="block text-[10px] font-bold text-emerald-600">✔ 이미 다시 접수함 (NO. ${escapeHtml(sellerNoLabel(copy, groups))})</span>` : ''}</td>
+                    <td class="p-2">${escapeHtml(o.product)}${copy ? `<span class="block text-[10px] font-bold text-emerald-600">✔ 이미 다시 접수함 → 새 주문 NO. ${escapeHtml(sellerNoLabel(copy, groups))} (재접수 불가)</span>` : ''}</td>
                     <td class="p-2 whitespace-nowrap">${escapeHtml(o.wholesale_company || '-')} / ${escapeHtml(o.wholesale_product || '-')}</td>
                 </tr>`;
             }).join('');
@@ -5425,7 +5469,7 @@
                 && matchesOrderType(o, typeFilter)
                 && orderInDateRange(o, historyFrom, historyTo)
                 && orderMatchesKeyword(o, field, keyword, ['recipient', 'phone', 'address', 'product'])
-                && (status === 'all' || o.status === status)
+                && (status === 'all' || sellerStatusOf(o) === status)
                 // 출고상태(주문 단위)로 고르면 출고 대상이 아닌 보관요청 건은 빠집니다.
                 && (ship === 'all' || (!isKeepOrder(o) && orderShipState(o, groups) === ship))
                 // 송장 없는 주문만: 풀필먼트 주문만 봅니다 (보관요청·매장 접수는 송장이 주문별로 붙지 않음)
