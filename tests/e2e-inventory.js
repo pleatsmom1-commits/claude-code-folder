@@ -174,6 +174,7 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
         if (st === 200) tables.inventory_moves[tables.inventory_moves.length - 1].seller_reason = body.p_seller_reason;
         return json(st, data);
       }
+      if (url.pathname.endsWith('mfa_status')) return json(404, { code: 'PGRST202', message: 'Could not find the function' });   // 2차 인증 DB 설정 전 (mfa-guard.js)
       const [st, data] = url.pathname.endsWith('inventory_move') ? rpcMove(body) : rpcImport(body);
       return json(st, data);
     }

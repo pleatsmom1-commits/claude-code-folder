@@ -22,6 +22,9 @@
   //   PENDING_REMIND_PHONE / _START / _END: 접수완료 안 누른 주문 알림 문자 받을 번호와 보내는 시간(한국시간). 토·일·공휴일 제외
   //   PENDING_REMIND_HOLIDAYS: (선택) 임시공휴일 등 더 쉴 날 "2027-06-03,..."
   //   SOLAPI_SIGNUP_TEMPLATE_ID: (선택) 새 회원가입 알림톡 템플릿 ID. 넣으면 카톡으로, 비우면 문자로 보냄
+  //   SOLAPI_MFA_TEMPLATE_ID: (선택) 로그인 인증번호 알림톡 템플릿 ID(worker/mfa.js). 비우면 문자로 보냄
+  //   MFA_SECRET: 로그인 2차 인증 서버 비밀값 — vars 가 아니라 Cloudflare "비밀(Secret)"로만 넣습니다.
+  //               supabase/login_security.sql 을 실행하면 맨 아래 결과로 나오는 값과 똑같아야 합니다.
   "vars": {
     "SUPABASE_URL": "https://doierphwtctcomrujgem.supabase.co",
     "SUPABASE_KEY": "sb_publishable_5XM4HoFx4U_0kL-8ET_x-Q_WfvGwFXL",
