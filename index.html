@@ -962,6 +962,11 @@
                         셀러 관리
                         <span id="admin-pending-badge" class="hidden px-1.5 py-0.5 bg-rose-500 text-white text-[10px] rounded-full"></span>
                     </button>
+                    <!-- 로그인 팝업 공지 (login-security.js, supabase/login_security.sql) -->
+                    <button id="admin-tab-popups" onclick="switchAdminTab('popups')" class="">
+                        📢 로그인 팝업 공지
+                        <span id="admin-popups-badge" class="hidden px-1.5 py-0.5 bg-emerald-500 text-white text-[10px] rounded-full"></span>
+                    </button>
                     <button id="admin-tab-aicost" onclick="switchAdminTab('aicost')" class="">
                         AI 사용료
                     </button>
@@ -1161,6 +1166,9 @@
             <!-- 3-x. 직원 관리 (staff-admin.js 가 내용을 채움, 대표 아이디만) -->
             <div id="admin-activity-panel" class="hidden space-y-4"></div>
             <div id="admin-staff-panel" class="hidden space-y-4"></div>
+
+            <!-- 로그인 팝업 공지 + 2차 인증 필수 시작일 (login-security.js 가 내용을 채움) -->
+            <div id="admin-popups-panel" class="hidden"></div>
 
             <div id="admin-sellers-panel" class="hidden space-y-4">
                 <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-4">
@@ -2634,6 +2642,9 @@
                 <button type="submit" class="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg text-xs">비밀번호 변경</button>
             </form>
 
+            <!-- 로그인 보안 (2차 인증): login-security.js 가 채움 -->
+            <div id="mypage-security" class="border-t border-slate-100 pt-4"></div>
+
             <div class="border-t border-slate-100 pt-4 flex items-center justify-between">
                 <span id="mypage-address-count" class="text-xs text-slate-500"></span>
                 <button onclick="closeMyPage(); openAddressBookModal();" class="px-3 py-1.5 bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 font-bold text-xs rounded-lg">주소록 관리</button>
@@ -3110,6 +3121,9 @@
                 return;
             }
 
+            // 로그인 2차 인증: 처음 보는 기기면 인증번호 화면을 띄우고, 인증이 끝나면 다시 이 함수로 들어옵니다 (login-security.js)
+            if (window.BamnatMfa && !(await window.BamnatMfa.gate(user, profile, () => enterApp(user)))) return;
+
             currentUserId = user.id;
             currentSellerAccount = { ...profile, email: user.email };
             currentRole = profile.role === 'admin' ? 'admin' : 'seller';
@@ -3161,6 +3175,7 @@
             refreshTimeStatus();
             updateNavUserArea();
             fetchOrdersFromDB();
+            if (currentRole === 'seller' && !viewAsMode) setTimeout(() => window.BamnatPopups?.showForSeller(), 600);   // 로그인 팝업 공지 (login-security.js)
         }
 
         function showLoginScreen() {
@@ -5513,6 +5528,7 @@
             document.getElementById('mypage-modal').classList.remove('hidden');
             document.getElementById('mypage-modal').classList.add('flex');
             lucide.createIcons();
+            window.BamnatMfa?.renderMyPage();
         }
 
         function closeMyPage() {
@@ -7423,7 +7439,7 @@
             order: ['orders', 'pickup', 'ship'],
             stock: ['inventory', 'products', 'picking', 'history', 'unify', 'stock'],   // 묶음을 누르면 재고표부터
             settle: ['settle'],
-            sellers: ['sellers'],
+            sellers: ['sellers', 'popups'],   // 로그인 팝업 공지 (login-security.js)
             inquiry: ['inquiry', 'chatlog', 'unanswered'],
             aicost: ['aicost'],
             visits: ['visits'],
@@ -7491,6 +7507,10 @@
             document.getElementById('admin-activity-panel').classList.toggle('hidden', tab !== 'activity');
             document.getElementById('admin-tab-staff').className = tab === 'staff' ? on : off;
             document.getElementById('admin-staff-panel').classList.toggle('hidden', tab !== 'staff');
+            document.getElementById('admin-tab-popups').className = tab === 'popups' ? on : off;
+            document.getElementById('admin-popups-panel').classList.toggle('hidden', tab !== 'popups');
+            if (tab === 'popups') window.BamnatPopups?.openAdminTab();
+            if (tab === 'sellers') window.BamnatMfa?.loadAdminMap();
             renderAdminGroups(group);
             if (tab === 'settle') onSettleTabOpened();
             if (tab === 'pickup') { fetchAdminPickupRequests(); fetchQuickOrders(); }
@@ -7577,7 +7597,7 @@
                     `<button data-id="${id}" onclick="${action}" class="px-2 py-1 ${cls} font-bold rounded text-[11px]">${label}</button>`;
                 let actions = '';
                 if (isAdmin) {
-                    actions = `<span class="text-[10px] text-indigo-600 font-bold">관리자</span>`;
+                    actions = `<span class="text-[10px] text-indigo-600 font-bold">관리자</span>` + (window.BamnatMfa?.adminButton(p) || '');
                 } else {
                     if (p.status === 'pending') actions += btn('승인', "setSellerStatus(this.dataset.id, 'approved')", 'bg-emerald-600 text-white hover:bg-emerald-700');
                     if (p.status === 'approved') actions += btn('정지', "setSellerStatus(this.dataset.id, 'suspended')", 'bg-rose-50 text-rose-600 hover:bg-rose-100');
@@ -7585,6 +7605,7 @@
                     actions += btn('정보수정', 'openSellerEditModal(this.dataset.id)', 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100');
                     actions += btn('이용 내역', 'openSellerUsage(this.dataset.id)', 'bg-teal-600 text-white hover:bg-teal-700');   // seller-usage-admin.js (관리자만)
                     actions += btn('화면 보기', 'openSellerView(this.dataset.id)', 'bg-violet-600 text-white hover:bg-violet-700');
+                    actions += window.BamnatMfa?.adminButton(p) || '';   // 2차 인증 초기화 (login-security.js)
                 }
                 return `
                     <tr class="hover:bg-slate-50 transition ${p.status === 'pending' ? 'bg-amber-50/40' : ''}">
@@ -8168,6 +8189,7 @@
     <script src="quick-admin.js"></script>
     <script src="staff-admin.js"></script>
     <script src="seller-usage-admin.js"></script>
+    <script src="login-security.js"></script>
     <!-- 오른쪽 아래 "궁금한 점 물어보기" AI 상담창 -->
     <script src="chat.js"></script>
     <!-- 밤낮딜리버리 풀필먼트 엑셀양식 원본 파일 (2026, 1번 작성안내 + 2번 엑셀양식). 양식을 바꾸려면 이 값을 새 파일로 교체하세요. -->

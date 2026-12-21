@@ -5,7 +5,8 @@
 //   /api/ship/send 는 업체별 운송장 전송 알림(worker/shipping.js), /api/order-ai 는 쇼핑몰 주문서 AI 분석(worker/order_ai.js),
 //   /api/ask 는 문의 AI 답변(worker/ask.js, /api/ask/site 는 AI 가 읽은 홈페이지 내용 보기), /api/inquiry · /api/inquiry/answer 는 AI 가 모르는 문의 접수와 대표님 답변 전달(worker/inquiry.js),
 //   /api/pending/remind-preview 는 접수완료 알림 문자 미리보기(worker/pending_reminder.js),
-//   /api/quick-order 는 비회원 간단 주문접수(worker/quick_order.js), /api/track 은 방문 통계 기록(worker/track.js).
+//   /api/quick-order 는 비회원 간단 주문접수(worker/quick_order.js), /api/track 은 방문 통계 기록(worker/track.js),
+//   /api/mfa/* 는 로그인 2차 인증 인증번호·예비번호(worker/mfa.js).
 // - scheduled: 30분마다 접수완료 안 누른 주문 알림 문자(오전 10시~오후 3시), 그리고 정해진 시간마다 Supabase 에 한 번 접속해, 무료 요금제의 '7일 미사용 일시정지'를 막습니다.
 import { handleSettleSend, handleSettleMessage } from './alimtalk.js';
 import { handleSignupNotify, handleSellerApproved } from './notify.js';
@@ -16,6 +17,7 @@ import { handleAsk, handleSiteText, handleUnknownExtract } from './ask.js';
 import { handleInquiry, handleInquiryAnswer } from './inquiry.js';
 import { handleQuickOrder } from './quick_order.js';
 import { handleTrack } from './track.js';
+import { handleMfa } from './mfa.js';
 import { runPendingReminder, handlePendingRemindPreview } from './pending_reminder.js';
 
 const PENDING_CRON = '0,30 * * * *';
@@ -38,6 +40,7 @@ export default {
     if (path === '/api/inquiry/answer') return handleInquiryAnswer(request, env);
     if (path === '/api/quick-order') return handleQuickOrder(request, env);
     if (path === '/api/track') return handleTrack(request, env);
+    if (path.startsWith('/api/mfa/')) return handleMfa(request, env, path.slice('/api/mfa/'.length));
     if (path === '/api/pending/remind-preview') return handlePendingRemindPreview(request, env);
     return env.ASSETS.fetch(request);
   },

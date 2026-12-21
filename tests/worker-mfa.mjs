@@ -1,0 +1,107 @@
+// 로그인 2차 인증 서버(worker/mfa.js) + DB 함수(supabase/login_security.sql) 함께 점검.
+// 내 PC PostgreSQL 'bt' DB 에 schema.sql → staff_activity.sql → login_security.sql 을 먼저 실행해 두세요.
+// 사용: node tests/worker-mfa.mjs
+import { execFileSync } from 'node:child_process';
+const W = new URL('..', import.meta.url).href.replace(/\/$/, '');
+const { handleMfa, placeOf } = await import(W + '/worker/mfa.js');
+
+const pg = sql => execFileSync('sudo', ['-u', 'postgres', 'psql', '-d', 'bt', '-qtAX', '-v', 'ON_ERROR_STOP=1', '-c', sql], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const lit = v => v === null || v === undefined ? 'NULL' : "'" + String(v).replace(/'/g, "''") + "'";
+const SECRET = pg('select secret from mfa_secret');
+const U = '00000000-0000-0000-0000-00000000000a';
+const S1 = '11111111-1111-1111-1111-111111111111', S2 = '22222222-2222-2222-2222-222222222222';
+pg(`delete from mfa_users; delete from mfa_devices; delete from mfa_sessions; delete from mfa_codes;
+    insert into auth.users(id,email) values ('${U}','s@x') on conflict do nothing;
+    insert into profiles(id,company,role,phone,email) values ('${U}','가나샵','seller','010-1234-5678','s@x') on conflict(id) do update set phone=excluded.phone;`);
+
+let sent = [], session = S1;
+const tok = sid => 'h.' + Buffer.from(JSON.stringify({ sub: U, session_id: sid })).toString('base64url') + '.s';
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url);
+  if (u.endsWith('/auth/v1/user')) return init.headers.Authorization === 'Bearer bad' ? new Response('{}', { status: 401 }) : new Response(JSON.stringify({ id: U }));
+  if (u.includes('/rest/v1/rpc/')) {
+    const fn = u.split('/rpc/')[1];
+    const args = JSON.parse(init.body);
+    try {
+      const out = pg(`set role anon; select public.${fn}(${Object.entries(args).map(([k, v]) => `${k} => ${lit(v)}`).join(', ')})`);
+      return new Response(out);
+    } catch (e) { return new Response(JSON.stringify({ message: String(e.stderr) }), { status: 400 }); }
+  }
+  if (u.includes('solapi')) { sent.push(JSON.parse(init.body).message); return new Response(JSON.stringify({ statusCode: '2000', messageId: 'm' })); }
+  throw new Error('unexpected ' + u);
+};
+const env = { SUPABASE_URL: 'https://sb', SUPABASE_KEY: 'k', SOLAPI_API_KEY: 'a', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '01054259060', MFA_SECRET: SECRET };
+const call = async (action, body, e = env, token = tok(session)) => {
+  const req = new Request('https://test/api/mfa/' + action, { method: 'POST', body: JSON.stringify(body), headers: { Authorization: 'Bearer ' + token, 'CF-Connecting-IP': '121.134.5.6' } });
+  Object.defineProperty(req, 'cf', { value: { country: 'KR', region: 'Seoul', city: 'Jung-gu', asOrganization: 'Korea Telecom' } });
+  const res = await handleMfa(req, e, action);
+  return { status: res.status, ...(await res.json()) };
+};
+const lastCode = () => (sent.at(-1).text.match(/\d{6}/) || [])[0];
+const ok = (c, m, extra = '') => { console.log(c ? 'PASS' : 'FAIL', m, c ? '' : extra); if (!c) process.exitCode = 1; };
+const DEV = 'a'.repeat(64);
+
+let r = await call('send', { purpose: 'setup', phone: '010-1234-5678' }, { ...env, MFA_SECRET: '' });
+ok(r.status === 503 && r.code === 'no_secret', 'MFA_SECRET 없으면 안내');
+r = await call('send', { purpose: 'setup', phone: '010-1234-5678' }, { ...env, MFA_SECRET: 'wrong' });
+ok(r.status === 503 && /비밀값/.test(r.error), 'MFA_SECRET 다르면 안내', JSON.stringify(r));
+r = await call('send', { purpose: 'setup', phone: '01012345678' }, env, 'bad');
+ok(r.status === 401, '로그인 안 된 요청 막기');
+r = await call('send', { purpose: 'login' });
+ok(r.code === 'no_setup', '설정 전에는 로그인 번호 안 보냄', JSON.stringify(r));
+
+r = await call('send', { purpose: 'setup', phone: '010-1234-5678' });
+ok(r.ok && sent.length === 1 && sent[0].to === '01012345678' && /인증번호 \d{6}/.test(sent[0].text), '처음 설정 번호 보내기', JSON.stringify(r)); console.log('  문자:', sent[0].text);
+const code1 = lastCode();
+r = await call('verify', { purpose: 'setup', code: code1, spare: '111111', remember: true, device: DEV, label: 'Windows · 크롬' });
+ok(r.code === 'weak', '쉬운 예비번호 막기: ' + r.error);
+r = await call('verify', { purpose: 'setup', code: code1, spare: '739104', remember: true, device: DEV, label: 'Windows · 크롬' });
+ok(r.ok, '설정 완료', JSON.stringify(r));
+const dev = JSON.parse(pg(`select row_to_json(d) from mfa_devices d`));
+ok(dev.place === '서울 중구 근처' && dev.isp === 'KT' && dev.ip_masked === '121.134.***.***', '기기 위치 저장: ' + dev.place + ' / ' + dev.isp + ' / ' + dev.ip_masked);
+
+// 새 로그인(다른 기기): 로그인 번호
+session = S2; sent = [];
+r = await call('send', { purpose: 'login' });
+ok(r.ok && r.phone_masked === '010-****-5678', '새 기기 로그인 번호 보내기');
+r = await call('verify', { purpose: 'login', code: '000000' });
+ok(r.code === 'wrong' && r.left === 4 && /4번/.test(r.error), '틀리면 남은 횟수: ' + r.error);
+r = await call('verify', { purpose: 'login', code: lastCode(), remember: false });
+ok(r.ok && pg(`select count(*) from mfa_sessions where session_id='${S2}'`) === '1', '인증번호로 로그인 인증');
+ok(pg('select count(*) from mfa_devices') === '1', '기억 안 함 → 기기 추가 안 됨');
+
+// 예비번호 로그인 + 알림
+session = '33333333-3333-3333-3333-333333333333'; sent = [];
+r = await call('spare', { spare: '739104', remember: true, device: 'b'.repeat(64), label: 'Mac · 크롬' });
+ok(r.ok && sent.length === 1 && /예비번호로 로그인/.test(sent[0].text) && /서울 중구/.test(sent[0].text), '예비번호 로그인 + 휴대폰 알림'); console.log('  문자:', sent[0]?.text.replace(/\n/g, ' / '));
+
+// 번호 바꾸기 → 옛 번호로 알림
+sent = [];
+r = await call('send', { purpose: 'phone', phone: '010-9999-8888' });
+ok(r.ok && sent[0].to === '01099998888', '새 번호로 확인 번호');
+r = await call('verify', { purpose: 'phone', code: lastCode() });
+ok(r.ok && sent.length === 2 && sent[1].to === '01012345678' && /바뀌었어요/.test(sent[1].text), '번호 바꾸면 옛 번호로 알림');
+
+// 예비번호 바꾸기
+sent = [];
+r = await call('spare-change', { spare: '123123' });
+ok(r.code === 'weak', '예비번호 바꾸기 쉬운 번호 막기');
+r = await call('spare-change', { spare: '580274' });
+ok(r.ok && sent[0].to === '01099998888', '예비번호 바꾸기 + 알림');
+
+// 인증 안 된 새 로그인은 번호 바꾸기 못함
+session = '44444444-4444-4444-4444-444444444444';
+r = await call('send', { purpose: 'phone', phone: '01011112222' });
+ok(r.code === 'need_verify', '인증 전 로그인은 번호 바꾸기 막기');
+r = await call('send', { purpose: 'setup', phone: '01011112222' });
+ok(r.code === 'need_verify', '인증 전 로그인은 다시 설정 막기');
+
+// 5번 틀리면 잠김
+for (let i = 0; i < 4; i++) await call('spare', { spare: '000001' });
+r = await call('spare', { spare: '000001' });
+ok(r.code === 'locked' && /30분/.test(r.error), '5번 틀리면 30분 잠금');
+r = await call('spare', { spare: '580274' });
+ok(r.code === 'locked', '잠긴 동안은 맞는 번호도 막기');
+
+const p = placeOf(Object.assign(new Request('https://x', { headers: { 'CF-Connecting-IP': '223.38.1.2' } }), {}));
+ok(p.place === '' && p.ip === '223.38.***.***', '위치 정보 없을 때');

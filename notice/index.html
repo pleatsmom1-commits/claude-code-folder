@@ -31,9 +31,31 @@
 <div id="pager" class="pager"></div>
 </div>
 <script src="notices.js"></script>
+<script src="/config.js"></script>
 <script>
+// 관리자 [로그인 팝업 공지]에서 '공지사항에도 올리기'를 체크한 글을 DB 에서 받아 맨 위에 더합니다 (supabase/login_security.sql)
 (function(){
-  var list=document.getElementById('list'), N=window.BAMNAT_NOTICES||[];
+  function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+  function fmt(v){return esc(v).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/!!(.+?)!!/g,'<b style="color:#e11d48">$1</b>')}
+  function kstDate(iso){var d=new Date(new Date(iso).getTime()+9*3600e3);return d.toISOString().slice(0,10)}
+  var done=false, go=function(extra){ if(done) return; done=true; window.BAMNAT_NOTICE_RENDER((extra||[]).concat(window.BAMNAT_NOTICES||[])); };
+  setTimeout(function(){ go([]); }, 2500);
+  try{
+    fetch(SUPABASE_URL+'/rest/v1/login_popups?select=id,title,body,image_url,btn_label,btn_url,start_at&also_notice=eq.true&enabled=eq.true&order=start_at.desc',{headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY}})
+      .then(function(r){return r.ok?r.json():[]}).then(function(rows){
+        go((rows||[]).map(function(p){
+          var paras=String(p.body||'').split(/\n+/).filter(Boolean).map(fmt);
+          if(p.image_url&&/^https?:\/\//.test(p.image_url)) paras.push('<img src="'+esc(p.image_url)+'" style="max-width:100%;border-radius:8px">');
+          if(p.btn_url&&/^(https?:\/\/|\/)/.test(p.btn_url)) paras.push('<a href="'+esc(p.btn_url)+'" style="color:#4f46e5;font-weight:800">'+esc(p.btn_label||'자세히 보기')+' →</a>');
+          else if(p.btn_url==='#mfa-setup') paras.push('<a href="/" style="color:#4f46e5;font-weight:800">로그인하고 [내 정보 › 로그인 보안]에서 설정하기 →</a>');
+          var first=String(p.body||'').replace(/\*\*|!!/g,'').split('\n')[0];
+          return {id:'popup-'+p.id,date:kstDate(p.start_at),tag:'중요',title:esc(p.title),summary:esc(first.length>80?first.slice(0,80)+'…':first),body:paras};
+        }));
+      },function(){ go([]); });
+  }catch(e){ go([]); }
+})();
+window.BAMNAT_NOTICE_RENDER=function(N){
+  var list=document.getElementById('list');
   var seen=[]; try{seen=JSON.parse(localStorage.getItem('bamnat_notice_seen_ids')||'[]')}catch(e){}
   var PER=10, pages=Math.max(1,Math.ceil(N.length/PER));
   var cur=parseInt((location.search.match(/[?&]page=(\d+)/)||[])[1]||'1',10);
@@ -55,6 +77,6 @@
   }
   // 공지사항 페이지를 열면 지금 있는 공지는 모두 '본 것'으로 기록 → 접수페이지 NEW 사라짐
   try{ localStorage.setItem('bamnat_notice_seen_ids',JSON.stringify(N.map(function(n){return n.id}))) }catch(e){}
-})();
+};
 </script>
 </body></html>
