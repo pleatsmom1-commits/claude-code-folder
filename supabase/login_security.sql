@@ -36,6 +36,8 @@ create table if not exists public.mfa_config (
     required_from timestamptz,
     updated_at    timestamptz not null default now()
 );
+-- 기억된 기기도 며칠마다 인증번호를 다시 받는지 (0 = 다시 묻지 않음)
+alter table public.mfa_config add column if not exists device_days int not null default 14;
 insert into public.mfa_config (id) values (1) on conflict (id) do nothing;
 alter table public.mfa_config enable row level security;
 drop policy if exists mfa_config_read on public.mfa_config;
@@ -83,6 +85,10 @@ create table if not exists public.mfa_devices (
     created_at   timestamptz not null default now(),
     last_used_at timestamptz not null default now()
 );
+-- 그 기기에서 마지막으로 인증번호(예비번호)를 넣은 때 — 정기 확인 기준
+alter table public.mfa_devices add column if not exists verified_at timestamptz;
+update public.mfa_devices set verified_at = created_at where verified_at is null;
+alter table public.mfa_devices alter column verified_at set default now();
 create unique index if not exists mfa_devices_token_idx on public.mfa_devices (token_hash);
 create index if not exists mfa_devices_user_idx on public.mfa_devices (user_id);
 alter table public.mfa_devices enable row level security;
@@ -119,10 +125,18 @@ returns text language sql immutable as $$
 $$;
 
 -- 지금 로그인이 2차 인증을 마쳤는지 (다음 단계에서 DB 막을 때 씀)
+-- 정기 확인 기간보다 오래된 인증은 끝난 것으로 봄. 다시 묻지 않게 했으면 null
+create or replace function public.mfa_fresh_after()
+returns timestamptz language sql stable security definer set search_path = public as $$
+    select case when coalesce(device_days, 0) > 0 then now() - make_interval(days => device_days) end
+      from public.mfa_config where id = 1;
+$$;
+
 create or replace function public.mfa_is_verified()
 returns boolean language sql stable security definer set search_path = public as $$
     select exists (select 1 from public.mfa_sessions
-                   where session_id = public.mfa_session_id() and user_id = auth.uid());
+                   where session_id = public.mfa_session_id() and user_id = auth.uid()
+                     and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz));
 $$;
 
 -- 이 계정이 지금 2차 인증을 꼭 해야 하는지
@@ -199,7 +213,7 @@ begin
         insert into public.mfa_devices (user_id, token_hash, label, place, isp, ip_masked)
         values (p_user, public.mfa_hash(p_device), left(p_label, 60), left(p_place, 60), left(p_isp, 40), left(p_ip, 40))
         on conflict (token_hash) do update set user_id = excluded.user_id, label = excluded.label, place = excluded.place,
-            isp = excluded.isp, ip_masked = excluded.ip_masked, last_used_at = now();
+            isp = excluded.isp, ip_masked = excluded.ip_masked, last_used_at = now(), verified_at = now();
     end if;
     -- 가끔 오래된 기록 정리
     if random() < 0.02 then
@@ -221,27 +235,33 @@ declare
     u public.mfa_users;
     v_prof public.profiles;
     v_cfg public.mfa_config;
-    v_dev uuid;
+    v_dev public.mfa_devices;
+    v_fresh timestamptz := coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz);
+    v_expired boolean := false;
 begin
     if v_uid is null then raise exception '로그인이 필요합니다.'; end if;
     select * into u from public.mfa_users where user_id = v_uid;
     select * into v_prof from public.profiles where id = v_uid;
     select * into v_cfg from public.mfa_config where id = 1;
 
-    if v_sid is not null and exists (select 1 from public.mfa_sessions where session_id = v_sid and user_id = v_uid) then
+    if v_sid is not null and exists (select 1 from public.mfa_sessions
+                                     where session_id = v_sid and user_id = v_uid and verified_at > v_fresh) then
         return jsonb_build_object('state', 'ok', 'setup', u.setup_at is not null, 'required_from', v_cfg.required_from);
     end if;
 
     if u.setup_at is not null and coalesce(p_device, '') <> '' then
-        select id into v_dev from public.mfa_devices where token_hash = public.mfa_hash(p_device) and user_id = v_uid;
-        if v_dev is not null then
-            update public.mfa_devices set last_used_at = now() where id = v_dev;
+        select * into v_dev from public.mfa_devices where token_hash = public.mfa_hash(p_device) and user_id = v_uid;
+        if v_dev.id is not null and coalesce(v_dev.verified_at, v_dev.created_at) > v_fresh then
+            update public.mfa_devices set last_used_at = now() where id = v_dev.id;
             if v_sid is not null then
-                insert into public.mfa_sessions (session_id, user_id, method) values (v_sid, v_uid, 'device')
-                on conflict (session_id) do nothing;
+                -- 이 로그인의 인증 시각 = 기기를 마지막으로 인증한 때 (정기 확인 날짜가 되면 같이 끝남)
+                insert into public.mfa_sessions (session_id, user_id, method, verified_at)
+                values (v_sid, v_uid, 'device', coalesce(v_dev.verified_at, v_dev.created_at))
+                on conflict (session_id) do update set method = 'device', verified_at = excluded.verified_at;
             end if;
             return jsonb_build_object('state', 'ok', 'setup', true, 'device', true, 'required_from', v_cfg.required_from);
         end if;
+        v_expired := v_dev.id is not null;   -- 기억된 기기지만 정기 확인 날짜가 지남
     end if;
 
     if not public.mfa_required(v_uid) then
@@ -253,7 +273,8 @@ begin
                                   'phone', v_prof.phone, 'locked_until', public.mfa_locked(v_uid));
     end if;
     return jsonb_build_object('state', 'code', 'setup', true, 'phone_masked', public.mfa_mask_phone(u.phone),
-                              'has_spare', u.spare_hash is not null, 'locked_until', public.mfa_locked(v_uid));
+                              'has_spare', u.spare_hash is not null, 'locked_until', public.mfa_locked(v_uid),
+                              'periodic', v_expired, 'device_days', v_cfg.device_days);
 end;
 $$;
 
@@ -272,9 +293,11 @@ begin
         'spare_set_at', u.spare_set_at,
         'verified', public.mfa_is_verified(),
         'required_from', (select required_from from public.mfa_config where id = 1),
+        'device_days', (select device_days from public.mfa_config where id = 1),
         'devices', coalesce((
             select jsonb_agg(jsonb_build_object('id', d.id, 'label', d.label, 'place', d.place, 'isp', d.isp,
                        'ip', d.ip_masked, 'created_at', d.created_at, 'last_used_at', d.last_used_at,
+                       'verified_at', d.verified_at,
                        'mine', d.token_hash = public.mfa_hash(p_device)) order by d.last_used_at desc)
             from public.mfa_devices d where d.user_id = auth.uid()), '[]'::jsonb)
     );
@@ -335,7 +358,8 @@ begin
         return jsonb_build_object('ok', false, 'error', 'too_many_day');
     end if;
     select * into u from public.mfa_users where user_id = p_user;
-    v_verified := exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user);
+    v_verified := exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
+                        and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz));
 
     if p_purpose = 'login' then
         if u.setup_at is null or u.phone is null then return jsonb_build_object('ok', false, 'error', 'no_setup'); end if;
@@ -377,13 +401,15 @@ begin
 
     select * into u from public.mfa_users where user_id = p_user;
     if p_purpose = 'setup' then
-        if u.setup_at is not null and not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user) then
+        if u.setup_at is not null and not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
+                        and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz)) then
             return jsonb_build_object('ok', false, 'error', 'need_verify');
         end if;
         v_weak := public.mfa_spare_weak(p_spare, c.phone);
         if v_weak is not null then return jsonb_build_object('ok', false, 'error', 'weak', 'message', v_weak); end if;
     elsif p_purpose = 'phone' then
-        if not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user) then
+        if not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
+                        and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz)) then
             return jsonb_build_object('ok', false, 'error', 'need_verify');
         end if;
     end if;
@@ -433,7 +459,8 @@ declare
     v_weak text;
 begin
     perform public.mfa_check_secret(p_secret);
-    if not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user) then
+    if not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
+                        and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz)) then
         return jsonb_build_object('ok', false, 'error', 'need_verify');
     end if;
     select * into u from public.mfa_users where user_id = p_user;
@@ -492,6 +519,16 @@ begin
 end;
 $$;
 
+-- 기억된 기기 정기 확인 주기 (7 / 14 / 0=안 함)
+create or replace function public.mfa_admin_set_days(p_days int)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+    if not public.is_admin() then raise exception '관리자만 할 수 있어요.'; end if;
+    if p_days is null or p_days < 0 or p_days > 90 then raise exception '0~90일 사이로 정해 주세요.'; end if;
+    update public.mfa_config set device_days = p_days, updated_at = now() where id = 1;
+end;
+$$;
+
 revoke all on function public.mfa_check_secret(text) from public, anon, authenticated;
 revoke all on function public.mfa_fail(uuid) from public, anon, authenticated;
 revoke all on function public.mfa_finish(uuid, uuid, text, boolean, text, text, text, text, text) from public, anon, authenticated;
@@ -506,6 +543,9 @@ grant execute on function public.mfa_spare_check(text, text) to authenticated;
 grant execute on function public.mfa_admin_list() to authenticated;
 grant execute on function public.mfa_admin_reset(uuid) to authenticated;
 grant execute on function public.mfa_admin_set_required(timestamptz) to authenticated;
+grant execute on function public.mfa_admin_set_days(int) to authenticated;
+revoke all on function public.mfa_fresh_after() from public, anon;
+grant execute on function public.mfa_fresh_after() to authenticated;
 grant execute on function public.mfa_w_issue(text, uuid, uuid, text, text, text) to anon, authenticated;
 grant execute on function public.mfa_w_verify(text, uuid, uuid, text, text, text, boolean, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.mfa_w_spare(text, uuid, uuid, text, boolean, text, text, text, text, text) to anon, authenticated;
@@ -532,6 +572,7 @@ create table if not exists public.login_popups (
     created_at       timestamptz not null default now(),
     updated_at       timestamptz not null default now()
 );
+alter table public.login_popups add column if not exists allow_hide_week boolean not null default false;   -- [일주일 보지 않기] 버튼
 alter table public.login_popups enable row level security;
 
 drop policy if exists login_popups_admin_all on public.login_popups;
