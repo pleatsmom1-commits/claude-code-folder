@@ -8,11 +8,13 @@
 //  DB 함수는 Cloudflare 비밀값 MFA_SECRET 이 DB 의 값과 같아야만 실행됩니다 (login_security.sql 이 만든 값).
 //  SOLAPI_MFA_TEMPLATE_ID(카카오 검수 받은 인증번호 알림톡)가 있으면 카톡으로, 없거나 카톡이 안 되면 문자로 보냅니다.
 // =====================================================================
-import { solapiSend, normPhone, maskPhone, json } from './alimtalk.js';
+import { solapiSend, normPhone, maskPhone, json, PRODUCTION_HOSTS } from './alimtalk.js';
+
+const isPreview = request => !PRODUCTION_HOSTS.includes(new URL(request.url).hostname);
 
 export async function handleMfa(request, env, action) {
   if (request.method !== 'POST') return json({ error: 'POST 요청만 받습니다.' }, 405);
-  if (!env.MFA_SECRET) return json({ error: '인증번호 기능 설정이 아직 끝나지 않았어요. (Cloudflare 비밀값 MFA_SECRET 필요)', code: 'no_secret' }, 503);
+  if (!env.MFA_SECRET) return json({ error: `인증번호 기능 설정이 아직 끝나지 않았어요. (Cloudflare ${isPreview(request) ? '[프리뷰 기본]' : '[프로덕션]'} 비밀값 MFA_SECRET 필요)`, code: 'no_secret' }, 503);
 
   const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
   const who = await currentUser(env, token);
@@ -34,7 +36,10 @@ export async function handleMfa(request, env, action) {
   if (action === 'send') {
     const purpose = ['login', 'setup', 'phone'].includes(body.purpose) ? body.purpose : null;
     if (!purpose) return json({ error: '요청 형식이 올바르지 않습니다.' }, 400);
-    if (!env.SOLAPI_API_KEY || !env.SOLAPI_API_SECRET || !env.SOLAPI_SENDER) return json({ error: '문자 발송 설정(솔라피 키)이 없어요.' }, 500);
+    if (!env.SOLAPI_API_KEY || !env.SOLAPI_API_SECRET || !env.SOLAPI_SENDER) {
+      const miss = ['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SOLAPI_SENDER'].filter(k => !env[k]).join(', ');
+      return json({ error: `문자 발송 설정(솔라피 키)이 없어요. (Cloudflare ${isPreview(request) ? '[프리뷰 기본]' : '[프로덕션]'}에 ${miss} 필요)`, code: 'no_solapi' }, 500);
+    }
     const code = randomCode();
     const r = await rpc(env, 'mfa_w_issue', { ...base, p_purpose: purpose, p_phone: String(body.phone || ''), p_code_hash: await codeHash(code, who.id) });
     if (!r.ok) return fail(r);
