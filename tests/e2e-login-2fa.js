@@ -32,8 +32,8 @@ pg(`delete from login_popup_views; delete from login_popups; delete from mfa_dev
       ('${ids.seller}','seller@x.com','가나샵','김가나','010-1234-5678','seller','approved',null),
       ('${ids.admin}','admin@x.com','밤낮','이현재','010-5425-9060','admin','approved','owner')
     on conflict (id) do update set company=excluded.company, phone=excluded.phone, role=excluded.role, status=excluded.status, admin_level=excluded.admin_level, name=excluded.name;
-    insert into login_popups(title, body, btn_label, btn_url, also_notice) values
-      ('🔐 로그인 2차 인증이 시작돼요', E'12월 22일부터 **처음 쓰는 PC·휴대폰**으로 로그인하면 휴대폰 인증번호를 한 번 더 넣어요.\\n!!평소 쓰던 기기는 그대로!!예요.', '🛡️ 지금 바로 설정하기', '#mfa-setup', true);`);
+    insert into login_popups(title, body, btn_label, btn_url, also_notice, allow_hide_week) values
+      ('🔐 로그인 2차 인증이 시작돼요', E'12월 22일부터 **처음 쓰는 PC·휴대폰**으로 로그인하면 휴대폰 인증번호를 한 번 더 넣어요.\\n!!평소 쓰던 기기는 그대로!!예요.', '🛡️ 지금 바로 설정하기', '#mfa-setup', true, true);`);
 const SECRET = pg('select secret from mfa_secret');
 
 // ---- 가짜 Supabase (DB 는 진짜 PostgreSQL, RLS 그대로) ----
@@ -179,6 +179,7 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await A.page.waitForSelector('#login-popup:not(.hidden)', { timeout: 5000 });
   await A.page.screenshot({ path: path.join(OUT, 'mfa-1-popup.png') });
   ok(await A.page.isVisible('text=지금 바로 설정하기'), '로그인 팝업 공지 + 설정 버튼');
+  ok(await A.page.isVisible('#login-popup >> text=오늘 하루 보지 않기') && await A.page.isVisible('#login-popup >> text=일주일 보지 않기'), '[오늘 하루]·[일주일 보지 않기] 버튼');
   await A.page.click('text=지금 바로 설정하기');
   await A.page.waitForSelector('#mfa-screen:not(.hidden) >> text=로그인 보안 설정');
   ok(await A.page.inputValue('#mfa-phone') === '010-1234-5678', '가입 번호가 미리 들어가 있음');
@@ -249,6 +250,25 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   ok(await A.page.isVisible('#mypage-security >> text=처음 보는 지역'), '부산 기기에 처음 보는 지역 표시');
   const sec = await A.page.$('#mypage-security');
   await sec.screenshot({ path: path.join(OUT, 'mfa-5-mypage.png') });
+  ok(await A.page.isVisible('#mypage-security >> text=다음 확인'), '기기마다 다음 정기 확인 날짜');
+
+  // 4-2) 정기 확인: 기억된 기기도 14일 지나면 인증번호를 다시 물어봄
+  pg(`update mfa_devices set verified_at = now() - interval '15 days' where user_id='${ids.seller}';
+      update mfa_sessions set verified_at = now() - interval '15 days' where user_id='${ids.seller}';`);
+  await A.page.reload();
+  await A.page.waitForSelector('#mfa-screen:not(.hidden) >> text=정기 확인', { timeout: 10000 });
+  await A.page.screenshot({ path: path.join(OUT, 'mfa-5b-periodic.png') });
+  ok(true, '14일 지난 기억된 기기 → 정기 확인 인증번호 화면');
+  await A.page.click('#mfa-send');
+  await A.page.waitForSelector('#mfa-code-area:not(.hidden)');
+  await A.page.fill('#mfa-code', lastCode());
+  await A.page.click('#mfa-ok');
+  await A.page.waitForSelector('#seller-dashboard:not(.hidden)', { timeout: 10000 });
+  ok(pg(`select count(*) from mfa_devices where user_id='${ids.seller}' and verified_at > now() - interval '1 minute'`) === '1', '정기 확인 후 이 기기 다시 14일');
+  await A.page.reload();
+  await A.page.waitForSelector('#seller-dashboard:not(.hidden)', { timeout: 10000 });
+  await A.page.waitForTimeout(800);
+  ok(await A.page.isHidden('#mfa-screen'), '정기 확인 뒤에는 다시 안 물어봄');
 
   // 5) 관리자: 팝업 공지 탭, 2차 인증 초기화
   const D = await newPage(browser, SEOUL, WIN);
@@ -257,12 +277,19 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await D.page.evaluate(() => switchAdminTab('popups'));
   await D.page.waitForSelector('#admin-popups-panel >> text=팝업 목록');
   ok(await D.page.isVisible('#admin-popups-panel >> text=본 업체 1곳'), '팝업 본 업체 수');
+  D.page.lastDialog = '';
+  await D.page.selectOption('#mfa-device-days', '7');
+  await D.page.waitForFunction(() => true); await D.page.waitForTimeout(500);
+  ok(pg(`select device_days from mfa_config`) === '7', '관리자: 정기 확인 주기 7일로 바꾸기');
+  pg(`update mfa_config set device_days = 14`);
   await D.page.click('text=+ 새 팝업 만들기');
   await D.page.fill('#pf-title', '🎄 연말 택배 마감 안내');
   await D.page.fill('#pf-body', '12월 31일은 오후 1시까지 접수한 주문만 출고돼요.');
+  await D.page.check('#pf-hide-week');
   await D.page.click('#pf-save');
   await D.page.waitForSelector('#admin-popups-panel >> text=🎄 연말 택배 마감 안내');
   ok(pg(`select count(*) from login_popups`) === '2', '새 팝업 저장');
+  ok(pg(`select allow_hide_week::text from login_popups where title like '%연말%'`) === 'true', '[일주일 보지 않기] 설정 저장');
   ok(await D.page.isVisible('#admin-popups-panel >> text=🎄 연말 택배 마감 안내') && pg(`select (start_at <= now() and start_at > now() - interval '5 minutes')::text from login_popups where title like '%연말%'`) === 'true', '시작 시간 한국시간 그대로 (바로 켜짐)');
   await D.page.screenshot({ path: path.join(OUT, 'mfa-6-admin-popups.png'), fullPage: false });
   await D.page.evaluate(() => switchAdminTab('sellers'));
