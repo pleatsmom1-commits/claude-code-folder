@@ -234,7 +234,7 @@
     async function send(purpose) {
         if (sending) return;
         const body = { purpose, label: deviceLabel() };
-        if (purpose !== 'login') {
+        if (purpose !== 'login' && purpose !== 'reauth') {
             body.phone = (m(purpose === 'phone' ? 'mfa-newphone' : 'mfa-phone')?.value || '').trim();
             if (!/^01\d{8,9}$/.test(body.phone.replace(/\D/g, ''))) { setMsg('휴대폰 번호(010으로 시작)를 다시 확인해 주세요.'); return; }
         }
@@ -367,6 +367,7 @@
                 <button type="button" onclick="BamnatMfa.openSetup()" class="w-full py-2 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-lg text-xs">🛡️ 지금 바로 설정하기</button></div>`;
             return;
         }
+        myPhoneMasked = me.phone_masked;
         const regionOf = d => String(d.place || '').split(' ')[0];
         const others = me.devices.filter(d => !d.mine);
         const usual = new Set(me.devices.map(regionOf).filter(Boolean));
@@ -385,8 +386,9 @@
         box.innerHTML = `<div class="border-2 border-indigo-200 bg-indigo-50/50 rounded-xl p-4 space-y-3">${head}
             <div class="bg-white rounded-lg border px-3 py-2">
                 <div class="flex items-center justify-between gap-2"><div><div class="text-[11px] text-slate-500">인증번호 받는 휴대폰</div><div class="text-sm font-bold">${esc(me.phone_masked)}</div></div>
-                <button type="button" onclick="BamnatMfa._toggle('mfa-phone-form')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg">번호 바꾸기</button></div>
+                <button type="button" onclick="BamnatMfa._reauth('mfa-phone-form')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg">번호 바꾸기</button></div>
                 <div id="mfa-phone-form" class="hidden mt-2 space-y-2 border-t pt-2">
+                    <p class="text-[11px] font-bold text-emerald-700">✅ 본인 확인을 마쳤어요. 10분 안에 바꿔 주세요.</p>
                     <div class="flex gap-2"><input id="mfa-newphone" inputmode="tel" placeholder="새 휴대폰 번호" class="flex-1 min-w-0 px-3 py-2 border rounded-lg text-sm">
                     <button type="button" id="mfa-send" onclick="BamnatMfa._send('phone')" class="shrink-0 px-3 py-2 bg-slate-800 text-white text-xs font-bold rounded-lg">번호 받기</button></div>
                     <div id="mfa-code-area" class="hidden space-y-1"><input id="mfa-code" inputmode="numeric" maxlength="6" placeholder="새 번호로 받은 인증번호" class="w-full px-3 py-2 border-2 border-indigo-300 rounded-lg text-center tracking-[0.3em] font-black">
@@ -395,8 +397,9 @@
                 </div></div>
             <div class="bg-white rounded-lg border px-3 py-2">
                 <div class="flex items-center justify-between gap-2"><div><div class="text-[11px] text-slate-500">예비번호 (휴대폰 없을 때)</div><div class="text-sm font-bold">설정됨 · ${esc(kst(me.spare_set_at).slice(0, 10))}</div></div>
-                <button type="button" onclick="BamnatMfa._toggle('mfa-spare-form')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg">예비번호 바꾸기</button></div>
+                <button type="button" onclick="BamnatMfa._reauth('mfa-spare-form')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg">예비번호 바꾸기</button></div>
                 <div id="mfa-spare-form" class="hidden mt-2 space-y-2 border-t pt-2">
+                    <p class="text-[11px] font-bold text-emerald-700">✅ 본인 확인을 마쳤어요. 10분 안에 바꿔 주세요.</p>
                     <input id="mfa-spare1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="새 예비번호 6자리" class="w-full px-3 py-2 border rounded-lg text-sm tracking-[0.3em]">
                     <input id="mfa-spare2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="한 번 더" class="w-full px-3 py-2 border rounded-lg text-sm tracking-[0.3em]">
                     <button type="button" id="mfa-spare-ok" onclick="BamnatMfa._changeSpare()" class="w-full py-2 bg-indigo-600 text-white text-xs font-bold rounded-lg">예비번호 바꾸기</button></div></div>
@@ -406,6 +409,48 @@
             <div class="text-[10px] text-slate-500 bg-white border rounded-lg p-2 leading-relaxed">📍 위치는 <b>인터넷 주소로 알아낸 대략적인 위치</b>(시·구 정도)예요. 정확한 건물 주소는 아니고, 휴대폰 데이터로 접속하면 통신사 위치 때문에 다른 지역으로 나올 수 있어요. 모르는 기기가 있으면 [지우기]를 누르고 비밀번호를 바꿔 주세요.</div>
             ${others.length ? `<button type="button" onclick="BamnatMfa._forgetOthers()" class="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs">이 기기 빼고 모두 로그아웃 (기억도 지우기)</button>` : ''}
             <p class="text-[10px] text-slate-500">번호·예비번호를 바꾸면 등록된 휴대폰으로 "바뀌었어요" 알림이 가요.</p></div>`;
+    }
+
+    // 번호·예비번호 바꾸기 전에 본인 다시 확인 (지금 휴대폰 인증번호 또는 지금 예비번호)
+    let myPhoneMasked = '';
+    function reauth(formId) {
+        if (!currentUserId) return;
+        ctx = { uid: currentUserId, voluntary: true, state: { phone_masked: myPhoneMasked },
+            onDone: () => { const f = $(formId); if (f) { f.classList.remove('hidden'); f.querySelector('input')?.focus(); } } };
+        const what = formId === 'mfa-phone-form' ? '인증 휴대폰 번호' : '예비번호';
+        showCard(`
+            <div class="text-center"><div class="text-3xl">🔒</div>
+                <h2 class="text-lg font-black mt-1">본인 확인</h2>
+                <p class="text-xs text-slate-500 mt-1 leading-relaxed"><b class="text-slate-800">${what}</b>를 바꾸기 전에<br>본인인지 한 번 더 확인할게요. 둘 중 하나만 하면 돼요.</p></div>
+            <div class="border rounded-xl p-3 space-y-2">
+                <p class="text-xs font-bold text-slate-700">① 지금 휴대폰 <b>${esc(myPhoneMasked)}</b>으로 인증번호 받기</p>
+                <button type="button" id="mfa-send" onclick="BamnatMfa._send('reauth')" class="w-full py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg text-sm">인증번호 받기</button>
+                <div id="mfa-code-area" class="hidden space-y-2">
+                    <input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="인증번호 6자리"
+                        onkeydown="if(event.key==='Enter')BamnatMfa._verify('reauth')"
+                        class="w-full px-3 py-2.5 border-2 border-indigo-300 rounded-lg text-xl text-center tracking-[0.4em] font-black focus:outline-indigo-500">
+                    <p id="mfa-timer" class="text-center text-[11px] text-rose-600 font-bold"></p>
+                    <button type="button" id="mfa-ok" onclick="BamnatMfa._verify('reauth')" class="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-sm">확인</button></div></div>
+            <div class="flex items-center gap-2 text-[11px] text-slate-400"><span class="flex-1 border-t"></span>또는<span class="flex-1 border-t"></span></div>
+            <div class="border rounded-xl p-3 space-y-2">
+                <p class="text-xs font-bold text-slate-700">② 지금 쓰는 예비번호 6자리 넣기</p>
+                <input id="mfa-respare" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="지금 예비번호 6자리"
+                    onkeydown="if(event.key==='Enter')BamnatMfa._reauthSpare()"
+                    class="w-full px-3 py-2 border rounded-lg text-sm text-center tracking-[0.3em] focus:outline-indigo-500">
+                <button type="button" id="mfa-respare-ok" onclick="BamnatMfa._reauthSpare()" class="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-sm">예비번호로 확인</button></div>
+            <p id="mfa-msg" class="text-xs font-bold text-center text-rose-600"></p>
+            <p class="text-[10px] text-slate-400 text-center">5번 틀리면 30분 동안 잠겨요. 휴대폰도 예비번호도 모르면 밤낮딜리버리 카카오 채널로 문의해 주세요.</p>
+            ${footer()}`, 'indigo');
+    }
+    async function reauthSpare() {
+        const v = (m('mfa-respare')?.value || '').replace(/\D/g, '');
+        if (v.length !== 6) { setMsg('지금 쓰는 예비번호 6자리를 넣어 주세요.'); return; }
+        const btn = m('mfa-respare-ok');
+        busy(btn, true, true);
+        const r = await api('reauth-spare', { spare: v });
+        busy(btn, false);
+        if (r.error) { setMsg(r.error); return; }
+        done('');
     }
 
     async function changePhone() {
@@ -474,7 +519,7 @@
         gate, openSetup, renderMyPage, loadAdminMap, adminButton, adminReset, deviceToken,
         close: () => { closeCard(); ctx = null; }, logout,
         get state() { return lastState; },
-        _skip: skip, _send: send, _verify: verify, _spare: spare, _spareScreen: showSpare, _codeScreen: showCode,
+        _skip: skip, _reauth: reauth, _reauthSpare: reauthSpare, _send: send, _verify: verify, _spare: spare, _spareScreen: showSpare, _codeScreen: showCode,
         _toggle: id => $(id)?.classList.toggle('hidden'), _changePhone: changePhone, _changeSpare: changeSpare,
         _forget: forget, _forgetOthers: forgetOthers, _spareWeak: spareWeak,
     };

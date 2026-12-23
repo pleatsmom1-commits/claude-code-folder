@@ -75,6 +75,17 @@ session = '33333333-3333-3333-3333-333333333333'; sent = [];
 r = await call('spare', { spare: '739104', remember: true, device: 'b'.repeat(64), label: 'Mac · 크롬' });
 ok(r.ok && sent.length === 1 && /예비번호로 로그인/.test(sent[0].text) && /서울 중구/.test(sent[0].text), '예비번호 로그인 + 휴대폰 알림'); console.log('  문자:', sent[0]?.text.replace(/\n/g, ' / '));
 
+// 바꾸기 전 본인 다시 확인이 없으면 막기
+sent = [];
+r = await call('send', { purpose: 'phone', phone: '010-9999-8888' });
+ok(r.code === 'need_reauth' && sent.length === 0, '본인 다시 확인 전에는 번호 바꾸기 막기', JSON.stringify(r));
+r = await call('spare-change', { spare: '580274' });
+ok(r.code === 'need_reauth', '본인 다시 확인 전에는 예비번호 바꾸기 막기', JSON.stringify(r));
+r = await call('reauth-spare', { spare: '000000' });
+ok(r.code === 'wrong', '본인 확인: 틀린 예비번호');
+r = await call('reauth-spare', { spare: '739104' });
+ok(r.ok, '본인 확인: 지금 예비번호로 통과', JSON.stringify(r));
+
 // 번호 바꾸기 → 옛 번호로 알림
 sent = [];
 r = await call('send', { purpose: 'phone', phone: '010-9999-8888' });
@@ -82,7 +93,15 @@ ok(r.ok && sent[0].to === '01099998888', '새 번호로 확인 번호');
 r = await call('verify', { purpose: 'phone', code: lastCode() });
 ok(r.ok && sent.length === 2 && sent[1].to === '01012345678' && /바뀌었어요/.test(sent[1].text), '번호 바꾸면 옛 번호로 알림');
 
-// 예비번호 바꾸기
+// 예비번호 바꾸기 (지금 휴대폰 인증번호로 본인 확인)
+pg(`update mfa_sessions set reauth_at = now() - interval '11 minutes'`);
+r = await call('spare-change', { spare: '580274' });
+ok(r.code === 'need_reauth', '본인 확인 10분 지나면 다시 확인');
+sent = [];
+r = await call('send', { purpose: 'reauth' });
+ok(r.ok && sent[0].to === '01099998888', '본인 확인 번호는 지금 휴대폰으로', JSON.stringify(r));
+r = await call('verify', { purpose: 'reauth', code: lastCode() });
+ok(r.ok, '본인 확인: 휴대폰 인증번호로 통과', JSON.stringify(r));
 sent = [];
 r = await call('spare-change', { spare: '123123' });
 ok(r.code === 'weak', '예비번호 바꾸기 쉬운 번호 막기');
