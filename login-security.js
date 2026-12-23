@@ -499,7 +499,6 @@
         queue = data.filter(p => {
             let hidden = null, shown = null;
             try { hidden = localStorage.getItem('bamnat.popupHide.' + p.id); shown = sessionStorage.getItem('bamnat.popupShown.' + p.id); } catch (e) {}
-            if (p.btn_url === '#mfa-setup' && window.BamnatMfa?.state?.setup) return false;   // 이미 2차 인증 설정한 아이디에는 설정 안내 팝업 안 띄움
             if (p.must_confirm) return true;              // 꼭 읽어야 하는 공지는 확인할 때까지
             return !(hidden && hidden >= today) && !shown;   // 오늘 하루·일주일 안 보기(그날까지) / 이 창에서 이미 봄
         });
