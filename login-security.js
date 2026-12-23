@@ -827,6 +827,10 @@
 
     window.BamnatPopups = {
         showForSeller, openAdminTab,
+        // 로그인·로그아웃 때: 이 창에서 [닫기]만 눌렀던 팝업·[다음에 할게요] 기록 지우기 (오늘 하루·일주일 안 보기는 그대로)
+        resetShown() {
+            try { Object.keys(sessionStorage).filter(k => k.startsWith('bamnat.popupShown.') || k.startsWith('bamnat.mfaSkip.')).forEach(k => sessionStorage.removeItem(k)); } catch (e) {}
+        },
         _close: closePopup, _hideDays: hideDays, _saveDays: saveDays, _saveSkip: saveSkip, _go: go,
         _edit: id => { editing = id ? popups.find(x => x.id === id) || null : null; const f = $('popup-form'); if (f) f.innerHTML = formHtml(); if (id) f?.scrollIntoView({ behavior: 'smooth', block: 'start' }); renderAdminListHighlight(); },
         _save: save, _upload: uploadImage, _noImage: () => { $('pf-image').value = ''; $('pf-image-preview').innerHTML = ''; $('pf-image-file').value = ''; },
