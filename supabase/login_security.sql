@@ -38,6 +38,8 @@ create table if not exists public.mfa_config (
 );
 -- 기억된 기기도 며칠마다 인증번호를 다시 받는지 (0 = 다시 묻지 않음)
 alter table public.mfa_config add column if not exists device_days int not null default 14;
+-- 이 날까지는 아직 설정 안 한 아이디도 [다음에 할게요]로 미룰 수 있음
+alter table public.mfa_config add column if not exists skip_until timestamptz;
 insert into public.mfa_config (id) values (1) on conflict (id) do nothing;
 alter table public.mfa_config enable row level security;
 drop policy if exists mfa_config_read on public.mfa_config;
@@ -270,7 +272,8 @@ begin
     end if;
     if u.setup_at is null then
         return jsonb_build_object('state', 'setup', 'setup', false, 'required_from', v_cfg.required_from,
-                                  'phone', v_prof.phone, 'locked_until', public.mfa_locked(v_uid));
+                                  'phone', v_prof.phone, 'locked_until', public.mfa_locked(v_uid),
+                                  'can_skip', coalesce(v_cfg.skip_until > now(), false), 'skip_until', v_cfg.skip_until);
     end if;
     return jsonb_build_object('state', 'code', 'setup', true, 'phone_masked', public.mfa_mask_phone(u.phone),
                               'has_spare', u.spare_hash is not null, 'locked_until', public.mfa_locked(v_uid),
@@ -519,6 +522,15 @@ begin
 end;
 $$;
 
+-- [다음에 할게요] 가능한 마지막 날 (비우면 미루기 없음)
+create or replace function public.mfa_admin_set_skip(p_until timestamptz)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+    if not public.is_admin() then raise exception '관리자만 할 수 있어요.'; end if;
+    update public.mfa_config set skip_until = p_until, updated_at = now() where id = 1;
+end;
+$$;
+
 -- 기억된 기기 정기 확인 주기 (7 / 14 / 0=안 함)
 create or replace function public.mfa_admin_set_days(p_days int)
 returns void language plpgsql security definer set search_path = public as $$
@@ -544,6 +556,7 @@ grant execute on function public.mfa_admin_list() to authenticated;
 grant execute on function public.mfa_admin_reset(uuid) to authenticated;
 grant execute on function public.mfa_admin_set_required(timestamptz) to authenticated;
 grant execute on function public.mfa_admin_set_days(int) to authenticated;
+grant execute on function public.mfa_admin_set_skip(timestamptz) to authenticated;
 revoke all on function public.mfa_fresh_after() from public, anon;
 grant execute on function public.mfa_fresh_after() to authenticated;
 grant execute on function public.mfa_w_issue(text, uuid, uuid, text, text, text) to anon, authenticated;
