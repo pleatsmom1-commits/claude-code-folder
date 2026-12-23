@@ -520,7 +520,8 @@
             ? `<button type="button" onclick="BamnatPopups._close(${i}, true)" class="flex-1 py-3 font-bold text-indigo-700 hover:bg-indigo-50">확인했어요</button>`
             : `<button type="button" onclick="BamnatPopups._close(${i}, false)" class="flex-1 py-3 px-1 font-bold hover:bg-slate-50">${mfaPop ? '다음에 할게요' : '닫기'}</button>`;
         return `<div data-popup="${i}" class="bg-white rounded-2xl shadow-2xl w-full max-w-[400px] overflow-hidden flex flex-col shrink-0">
-            <div class="bg-indigo-600 text-white px-5 py-3 text-sm"><b>📢 밤낮딜리버리 공지${preview ? ' (미리보기)' : ''}</b></div>
+            <div class="bg-indigo-600 text-white pl-5 pr-2 py-2 text-sm flex items-center justify-between"><b>📢 밤낮딜리버리 공지${preview ? ' (미리보기)' : ''}</b>
+                <button type="button" data-x onclick="BamnatPopups._close(${i}, false)" title="닫기" aria-label="닫기" class="w-8 h-8 rounded-full text-xl leading-none hover:bg-white/20">✕</button></div>
             <div class="p-5 space-y-3 max-h-[70vh] overflow-y-auto">
                 <h3 class="font-black text-lg leading-snug">${esc(p.title)}</h3>
                 ${p.image_url && safeUrl(p.image_url) ? `<img src="${esc(p.image_url)}" alt="" class="w-full rounded-lg border">` : ''}
