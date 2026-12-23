@@ -3569,6 +3569,7 @@
 
             if (error) {
                 pendingLoginMode = null;
+                if (/invalid login credentials/i.test(error.message || '')) window.BamnatMfa?.reportPwFail(email);   // 3번 넘게 틀리면 셀러에게 문자
                 alert(authErrorMessage(error));
                 return;
             }

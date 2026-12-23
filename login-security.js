@@ -124,7 +124,7 @@
         el.textContent = text || '';
         if (!ok && lastApiCode === 'locked') offerRequest();
     }
-    // 5번 틀려 잠기면: 관리자에게 초기화 요청 버튼 (관리자가 전화로 본인 확인 뒤 초기화)
+    // 10번 틀려 잠기면: 관리자에게 초기화 요청 버튼 (관리자가 전화로 본인 확인 뒤 초기화)
     function offerRequest() {
         const msg = m('mfa-msg');
         if (!msg || m('mfa-reset-req')) return;
@@ -161,7 +161,7 @@
         tick();
         timer = setInterval(tick, 1000);
     }
-    const lockText = until => `5번 틀려서 ${kst(until).slice(11)}까지 잠겼어요. 그 뒤에 다시 해 주세요.`;
+    const lockText = until => `10번 틀려서 ${kst(until).slice(11, 16)}까지 잠겼어요. 그 뒤에 다시 해 주세요.`;
     const footer = () => ctx.voluntary
         ? `<button type="button" onclick="BamnatMfa.close()" class="w-full text-xs text-slate-500 hover:underline">나중에 하기</button>`
         : (ctx.state?.state === 'setup' && ctx.state?.can_skip
@@ -463,7 +463,7 @@
                     class="w-full px-3 py-2 border rounded-lg text-sm text-center tracking-[0.3em] focus:outline-indigo-500">
                 <button type="button" id="mfa-respare-ok" onclick="BamnatMfa._reauthSpare()" class="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-sm">예비번호로 확인</button></div>
             <p id="mfa-msg" class="text-xs font-bold text-center text-rose-600"></p>
-            <p class="text-[10px] text-slate-400 text-center">5번 틀리면 30분 동안 잠겨요. 휴대폰도 예비번호도 모르면 밤낮딜리버리 카카오 채널로 문의해 주세요.</p>
+            <p class="text-[10px] text-slate-400 text-center">10번 틀리면 10분 동안 잠겨요. 휴대폰도 예비번호도 모르면 밤낮딜리버리 카카오 채널로 문의해 주세요.</p>
             ${footer()}`, 'indigo');
     }
     async function reauthSpare() {
@@ -527,8 +527,25 @@
         const m = adminMap && adminMap.get(p.id);
         if (!m || !m.setup_at) return '';
         const label = m.request_at ? '📩 초기화 요청 왔어요' : m.locked_until ? '🔒 잠김·2차 인증 초기화' : '🔐 2차 인증 초기화';
-        return `<button data-id="${esc(p.id)}" onclick="BamnatMfa.adminReset(this.dataset.id)" title="2차 인증 설정 ${esc(kst(m.setup_at).slice(0, 10))} · 기억된 기기 ${m.devices}개"
+        const unlock = m.locked_until ? `<button data-id="${esc(p.id)}" onclick="BamnatMfa.adminUnlock(this.dataset.id)" title="휴대폰·예비번호는 그대로 두고 잠금만 풀어요"
+            class="px-2 py-1 bg-amber-100 text-amber-800 hover:bg-amber-200 font-bold rounded text-[11px]">🔓 잠금 풀기</button> ` : '';
+        return unlock + `<button data-id="${esc(p.id)}" onclick="BamnatMfa.adminReset(this.dataset.id)" title="2차 인증 설정 ${esc(kst(m.setup_at).slice(0, 10))} · 기억된 기기 ${m.devices}개"
             class="px-2 py-1 ${m.request_at ? 'bg-rose-600 text-white hover:bg-rose-700 animate-pulse' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'} font-bold rounded text-[11px]">${label}</button>`;
+    }
+    async function adminUnlock(id) {
+        const p = (typeof sellerProfiles !== 'undefined' ? sellerProfiles : []).find(x => x.id === id) || {};
+        if (!confirm(`[${p.company || ''}] 잠금을 풀까요?\n\n휴대폰·예비번호는 그대로예요. 셀러가 바로 다시 인증번호를 넣을 수 있어요.\n(누군가 계속 틀리고 있는 거라면 먼저 셀러에게 전화로 확인해 주세요)`)) return;
+        const { error } = await sb().rpc('mfa_admin_unlock', { p_user: id });
+        if (error) { alert('잠금을 풀지 못했어요.\n' + error.message); return; }
+        alert('잠금을 풀었어요.');
+        loadAdminMap();
+    }
+    // 로그인 화면에서 비밀번호를 틀렸을 때 알려 주기 (3번 넘으면 셀러에게 문자)
+    function reportPwFail(email) {
+        try {
+            fetch('/api/mfa/pw-fail', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: String(email || ''), label: deviceLabel() }), keepalive: true }).catch(() => {});
+        } catch (e) { /* 무시 */ }
     }
     async function adminReset(id) {
         const p = (typeof sellerProfiles !== 'undefined' ? sellerProfiles : []).find(x => x.id === id) || {};
@@ -543,6 +560,7 @@
         gate, openSetup, renderMyPage, loadAdminMap, adminButton, adminReset, deviceToken,
         close: () => { closeCard(); ctx = null; }, logout,
         get state() { return lastState; },
+        adminUnlock, reportPwFail,
         _requestReset: requestReset, _lockedHelp: () => { lastApiCode = 'locked'; offerRequest(); },
         _skip: skip, _reauth: reauth, _reauthSpare: reauthSpare, _send: send, _verify: verify, _spare: spare, _spareScreen: showSpare, _codeScreen: showCode,
         _toggle: id => $(id)?.classList.toggle('hidden'), _changePhone: changePhone, _changeSpare: changeSpare,

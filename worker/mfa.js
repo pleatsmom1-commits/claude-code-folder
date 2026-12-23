@@ -4,7 +4,8 @@
 //  - POST /api/mfa/verify       : 인증번호 확인 (setup 이면 휴대폰·예비번호 저장, phone 이면 번호 바꾸기)
 //  - POST /api/mfa/spare        : 예비번호로 들어가기 → 등록 휴대폰으로 "예비번호로 로그인했어요" 알림
 //  - POST /api/mfa/spare-change : 예비번호 바꾸기 → 등록 휴대폰으로 알림
-//  - POST /api/mfa/reset-request: 5번 틀려 잠겼을 때 관리자에게 초기화 요청 → 관리자 휴대폰으로 알림
+//  - POST /api/mfa/pw-fail      : 로그인 화면 비밀번호 틀림 → 1시간에 3번 넘으면 셀러에게 문자 (10분에 한 번까지)
+//  - POST /api/mfa/reset-request: 10번 틀려 잠겼을 때 관리자에게 초기화 요청 → 관리자 휴대폰으로 알림
 //  - POST /api/mfa/reauth-spare : 번호·예비번호 바꾸기 전 본인 다시 확인 (지금 예비번호). 휴대폰으로 하려면 send/verify purpose=reauth
 //  인증번호는 이 서버만 알고, DB 에는 알아볼 수 없게 바꾼 값만 저장합니다.
 //  DB 함수는 Cloudflare 비밀값 MFA_SECRET 이 DB 의 값과 같아야만 실행됩니다 (login_security.sql 이 만든 값).
@@ -18,6 +19,18 @@ const isPreview = request => !PRODUCTION_HOSTS.includes(new URL(request.url).hos
 export async function handleMfa(request, env, action) {
   if (request.method !== 'POST') return json({ error: 'POST 요청만 받습니다.' }, 405);
   if (!env.MFA_SECRET) return json({ error: `인증번호 기능 설정이 아직 끝나지 않았어요. (Cloudflare ${isPreview(request) ? '[프리뷰 기본]' : '[프로덕션]'} 비밀값 MFA_SECRET 필요)`, code: 'no_secret' }, 503);
+
+  // 로그인 화면에서 비밀번호를 틀렸을 때 (로그인 전이라 토큰 없음). 있는 아이디인지는 알려 주지 않음
+  if (action === 'pw-fail') {
+    let b = {};
+    try { b = await request.json(); } catch { /* 빈 요청 */ }
+    const where = placeOf(request);
+    const r = await rpc(env, 'mfa_w_pw_fail', { p_secret: env.MFA_SECRET, p_email: String(b.email || '').slice(0, 200), p_ip: String(request.headers.get('CF-Connecting-IP') || '') });
+    if (r.alert_phone) {
+      await sendText(env, r.alert_phone, `[밤낮딜리버리] 로그인 시도 알림\n누군가 비밀번호를 ${r.count}번 틀리며 로그인을 시도했어요.\n· 시간: ${kstNow()}\n· 기기: ${String(b.label || '').slice(0, 60) || '알 수 없음'}\n· 위치: ${where.place || '알 수 없음'}\n본인이 아니라면 [내 정보]에서 비밀번호를 바로 바꿔 주세요.`);
+    }
+    return json({ ok: true });
+  }
 
   const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
   const who = await currentUser(env, token);
@@ -57,7 +70,7 @@ export async function handleMfa(request, env, action) {
     if (!purpose || code.length !== 6) return json({ error: '인증번호 6자리를 넣어 주세요.', code: 'format' }, 400);
     const r = await rpc(env, 'mfa_w_verify', { ...base, p_purpose: purpose, p_code_hash: await codeHash(code, who.id),
       p_spare: purpose === 'setup' ? String(body.spare || '') : null, ...device });
-    if (!r.ok) return fail(r);
+    if (!r.ok) { await failAlert(env, r, where, device.p_label, '인증번호'); return fail(r); }
     if (purpose === 'phone' && r.old_phone && r.old_phone !== r.phone) {
       await sendText(env, r.old_phone, `[밤낮딜리버리] 보안 정보 변경 알림\n인증 휴대폰 번호가 ${maskPhone(r.phone)}(으)로 바뀌었어요.\n· 시간: ${kstNow()}\n· 위치: ${where.place || '알 수 없음'}\n본인이 바꾼 게 아니라면 밤낮딜리버리 카카오 채널로 바로 알려 주세요.`);
     }
@@ -68,7 +81,7 @@ export async function handleMfa(request, env, action) {
     const spare = String(body.spare || '').replace(/\D/g, '');
     if (spare.length !== 6) return json({ error: '예비번호 6자리를 넣어 주세요.', code: 'format' }, 400);
     const r = await rpc(env, 'mfa_w_spare', { ...base, p_spare: spare, ...device });
-    if (!r.ok) return fail(r);
+    if (!r.ok) { await failAlert(env, r, where, device.p_label, '예비번호'); return fail(r); }
     if (r.phone) {
       await sendText(env, r.phone, `[밤낮딜리버리] 로그인 알림\n방금 예비번호로 로그인했어요.\n· 시간: ${kstNow()}\n· 기기: ${device.p_label || '알 수 없음'}\n· 위치: ${where.place || '알 수 없음'}\n본인이 아니라면 [내 정보 > 로그인 보안]에서 비밀번호와 예비번호를 바로 바꿔 주세요.`);
     }
@@ -79,7 +92,7 @@ export async function handleMfa(request, env, action) {
     const spare = String(body.spare || '').replace(/\D/g, '');
     if (spare.length !== 6) return json({ error: '지금 쓰는 예비번호 6자리를 넣어 주세요.', code: 'format' }, 400);
     const r = await rpc(env, 'mfa_w_reauth_spare', { ...base, p_spare: spare });
-    if (!r.ok) return fail(r);
+    if (!r.ok) { await failAlert(env, r, where, device.p_label, '예비번호'); return fail(r); }
     return json({ ok: true });
   }
 
@@ -87,7 +100,7 @@ export async function handleMfa(request, env, action) {
     const r = await rpc(env, 'mfa_w_reset_request', { ...base, p_place: where.place });
     if (!r.ok) return fail(r);
     if (!r.already) {
-      const text = `[밤낮딜리버리] 2차 인증 초기화 요청\n· 업체: ${r.company || '-'} (${r.name || '-'})\n· 등록 번호: ${r.phone || '-'}\n· 시간: ${kstNow()}\n· 위치: ${where.place || '알 수 없음'}\n5번 틀려 잠겼어요. 꼭 등록 번호로 전화해 본인인지 확인한 뒤 [셀러 관리]에서 [2차 인증 초기화]를 눌러 주세요.`;
+      const text = `[밤낮딜리버리] 2차 인증 초기화 요청\n· 업체: ${r.company || '-'} (${r.name || '-'})\n· 등록 번호: ${r.phone || '-'}\n· 시간: ${kstNow()}\n· 위치: ${where.place || '알 수 없음'}\n10번 틀려 잠겼어요. 꼭 등록 번호로 전화해 본인인지 확인한 뒤 [셀러 관리]에서 [2차 인증 초기화]를 눌러 주세요.`;
       for (const p of adminPhones(env)) await sendText(env, p, text);
     }
     return json({ ok: true, already: !!r.already });
@@ -107,9 +120,15 @@ export async function handleMfa(request, env, action) {
   return json({ error: '없는 기능입니다.' }, 404);
 }
 
+// 2차 인증을 3번 넘게 틀리면 셀러 휴대폰으로 알림 (DB 가 10분에 한 번만 alert_phone 을 줌)
+async function failAlert(env, r, where, label, what) {
+  if (!r || !r.alert_phone) return;
+  await sendText(env, r.alert_phone, `[밤낮딜리버리] 로그인 시도 알림\n비밀번호는 맞았지만 2차 인증(${what})을 여러 번 틀렸어요.\n· 시간: ${kstNow()}\n· 기기: ${label || '알 수 없음'}\n· 위치: ${where.place || '알 수 없음'}\n본인이 아니라면 비밀번호가 새어 나간 거예요. [내 정보]에서 비밀번호를 바로 바꿔 주세요.`);
+}
+
 // ---------------------------------------------------------------------
 const MESSAGES = {
-  locked: '5번 틀려서 30분 동안 잠겼어요. 잠시 뒤 다시 해 주세요.',
+  locked: '10번 틀려서 10분 동안 잠겼어요. 10분 뒤 다시 해 주세요.',
   wrong: '번호가 맞지 않아요.',
   expired: '시간(3분)이 지났어요. [번호 다시 받기]를 눌러 주세요.',
   no_code: '먼저 [번호 받기]를 눌러 주세요.',
@@ -125,7 +144,7 @@ const MESSAGES = {
 function fail(r) {
   const status = r.error === 'mfa_secret_mismatch' ? 503 : 400;
   const msg = r.error === 'weak' ? r.message
-    : r.error === 'wrong' ? `${MESSAGES.wrong} (앞으로 ${r.left}번 더 틀리면 30분 잠겨요)`
+    : r.error === 'wrong' ? `${MESSAGES.wrong} (앞으로 ${r.left}번 더 틀리면 10분 잠겨요)`
     : r.error === 'mfa_secret_mismatch' ? '서버 비밀값(MFA_SECRET)이 DB 와 달라요. 관리자에게 알려 주세요.'
     : MESSAGES[r.error] || r.message || '처리하지 못했어요. 잠시 뒤 다시 해 주세요.';
   return json({ error: msg, code: r.error, left: r.left, locked_until: r.locked_until }, status);
