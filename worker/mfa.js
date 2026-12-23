@@ -4,6 +4,7 @@
 //  - POST /api/mfa/verify       : 인증번호 확인 (setup 이면 휴대폰·예비번호 저장, phone 이면 번호 바꾸기)
 //  - POST /api/mfa/spare        : 예비번호로 들어가기 → 등록 휴대폰으로 "예비번호로 로그인했어요" 알림
 //  - POST /api/mfa/spare-change : 예비번호 바꾸기 → 등록 휴대폰으로 알림
+//  - POST /api/mfa/reauth-spare : 번호·예비번호 바꾸기 전 본인 다시 확인 (지금 예비번호). 휴대폰으로 하려면 send/verify purpose=reauth
 //  인증번호는 이 서버만 알고, DB 에는 알아볼 수 없게 바꾼 값만 저장합니다.
 //  DB 함수는 Cloudflare 비밀값 MFA_SECRET 이 DB 의 값과 같아야만 실행됩니다 (login_security.sql 이 만든 값).
 //  SOLAPI_MFA_TEMPLATE_ID(카카오 검수 받은 인증번호 알림톡)가 있으면 카톡으로, 없거나 카톡이 안 되면 문자로 보냅니다.
@@ -34,7 +35,7 @@ export async function handleMfa(request, env, action) {
   const base = { p_secret: env.MFA_SECRET, p_user: who.id, p_session: who.session };
 
   if (action === 'send') {
-    const purpose = ['login', 'setup', 'phone'].includes(body.purpose) ? body.purpose : null;
+    const purpose = ['login', 'setup', 'phone', 'reauth'].includes(body.purpose) ? body.purpose : null;
     if (!purpose) return json({ error: '요청 형식이 올바르지 않습니다.' }, 400);
     if (!env.SOLAPI_API_KEY || !env.SOLAPI_API_SECRET || !env.SOLAPI_SENDER) {
       const miss = ['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SOLAPI_SENDER'].filter(k => !env[k]).join(', ');
@@ -49,7 +50,7 @@ export async function handleMfa(request, env, action) {
   }
 
   if (action === 'verify') {
-    const purpose = ['login', 'setup', 'phone'].includes(body.purpose) ? body.purpose : null;
+    const purpose = ['login', 'setup', 'phone', 'reauth'].includes(body.purpose) ? body.purpose : null;
     const code = String(body.code || '').replace(/\D/g, '');
     if (!purpose || code.length !== 6) return json({ error: '인증번호 6자리를 넣어 주세요.', code: 'format' }, 400);
     const r = await rpc(env, 'mfa_w_verify', { ...base, p_purpose: purpose, p_code_hash: await codeHash(code, who.id),
@@ -69,6 +70,14 @@ export async function handleMfa(request, env, action) {
     if (r.phone) {
       await sendText(env, r.phone, `[밤낮딜리버리] 로그인 알림\n방금 예비번호로 로그인했어요.\n· 시간: ${kstNow()}\n· 기기: ${device.p_label || '알 수 없음'}\n· 위치: ${where.place || '알 수 없음'}\n본인이 아니라면 [내 정보 > 로그인 보안]에서 비밀번호와 예비번호를 바로 바꿔 주세요.`);
     }
+    return json({ ok: true });
+  }
+
+  if (action === 'reauth-spare') {
+    const spare = String(body.spare || '').replace(/\D/g, '');
+    if (spare.length !== 6) return json({ error: '지금 쓰는 예비번호 6자리를 넣어 주세요.', code: 'format' }, 400);
+    const r = await rpc(env, 'mfa_w_reauth_spare', { ...base, p_spare: spare });
+    if (!r.ok) return fail(r);
     return json({ ok: true });
   }
 
@@ -98,6 +107,7 @@ const MESSAGES = {
   no_setup: '아직 2차 인증을 설정하지 않은 계정이에요.',
   no_spare: '예비번호가 설정되지 않은 계정이에요. 카톡 인증번호로 들어가 주세요.',
   need_verify: '먼저 2차 인증을 마친 뒤에 바꿀 수 있어요.',
+  need_reauth: '바꾸기 전에 본인 확인(지금 휴대폰 인증번호 또는 지금 예비번호)을 먼저 해 주세요. (확인 후 10분 안에 바꿔야 해요)',
 };
 function fail(r) {
   const status = r.error === 'mfa_secret_mismatch' ? 503 : 400;

@@ -252,6 +252,29 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await sec.screenshot({ path: path.join(OUT, 'mfa-5-mypage.png') });
   ok(await A.page.isVisible('#mypage-security >> text=다음 확인'), '기기마다 다음 정기 확인 날짜');
 
+  // 번호·예비번호 바꾸기 전 본인 다시 확인
+  await A.page.click('#mypage-security >> text=번호 바꾸기 >> nth=0');
+  await A.page.waitForSelector('#mfa-screen:not(.hidden) >> text=본인 확인');
+  ok(await A.page.isHidden('#mypage-security #mfa-phone-form'), '본인 확인 전에는 새 번호 칸 안 보임');
+  await A.page.screenshot({ path: path.join(OUT, 'mfa-8-reauth.png') });
+  await A.page.fill('#mfa-screen #mfa-respare', '000000');
+  await A.page.click('#mfa-screen #mfa-respare-ok');
+  await A.page.waitForFunction(() => /맞지 않아요/.test(document.querySelector('#mfa-screen #mfa-msg')?.textContent || ''));
+  ok(true, '틀린 예비번호 → 안내');
+  await A.page.fill('#mfa-screen #mfa-respare', '739104');
+  await A.page.click('#mfa-screen #mfa-respare-ok');
+  await A.page.waitForSelector('#mypage-security #mfa-phone-form:not(.hidden)');
+  ok(await A.page.isHidden('#mfa-screen'), '예비번호로 본인 확인 → 새 번호 칸 열림');
+  await A.page.click('#mypage-security >> text=예비번호 바꾸기 >> nth=0');
+  await A.page.waitForSelector('#mfa-screen:not(.hidden) >> text=본인 확인');
+  await A.page.click('#mfa-screen #mfa-send');
+  await A.page.waitForSelector('#mfa-screen #mfa-code-area:not(.hidden)');
+  ok(sms.at(-1).to === '01012345678', '본인 확인 번호는 지금 등록된 휴대폰으로');
+  await A.page.fill('#mfa-screen #mfa-code', lastCode());
+  await A.page.click('#mfa-screen #mfa-ok');
+  await A.page.waitForSelector('#mypage-security #mfa-spare-form:not(.hidden)');
+  ok(true, '휴대폰 인증번호로 본인 확인 → 새 예비번호 칸 열림');
+
   // 4-2) 정기 확인: 기억된 기기도 14일 지나면 인증번호를 다시 물어봄
   pg(`update mfa_devices set verified_at = now() - interval '15 days' where user_id='${ids.seller}';
       update mfa_sessions set verified_at = now() - interval '15 days' where user_id='${ids.seller}';`);

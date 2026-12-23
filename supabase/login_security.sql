@@ -106,6 +106,8 @@ create table if not exists public.mfa_sessions (
     verified_at timestamptz not null default now()
 );
 create index if not exists mfa_sessions_user_idx on public.mfa_sessions (user_id);
+-- 번호·예비번호 바꾸기 전 본인 다시 확인한 때 (10분 동안 유효)
+alter table public.mfa_sessions add column if not exists reauth_at timestamptz;
 alter table public.mfa_sessions enable row level security;
 revoke all on public.mfa_sessions from anon, authenticated;
 
@@ -141,6 +143,13 @@ returns boolean language sql stable security definer set search_path = public as
     select exists (select 1 from public.mfa_sessions
                    where session_id = public.mfa_session_id() and user_id = auth.uid()
                      and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz));
+$$;
+
+-- 번호·예비번호를 바꾸기 직전에 기존 휴대폰 인증번호나 기존 예비번호로 본인을 다시 확인했는지 (10분)
+create or replace function public.mfa_reauthed(p_user uuid, p_session uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+    select exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
+                     and reauth_at > now() - interval '10 minutes');
 $$;
 
 -- 이 계정이 지금 2차 인증을 꼭 해야 하는지
@@ -353,7 +362,7 @@ declare
     v_verified boolean;
 begin
     perform public.mfa_check_secret(p_secret);
-    if p_purpose not in ('login', 'setup', 'phone') then return jsonb_build_object('ok', false, 'error', 'bad'); end if;
+    if p_purpose not in ('login', 'setup', 'phone', 'reauth') then return jsonb_build_object('ok', false, 'error', 'bad'); end if;
     if public.mfa_locked(p_user) is not null then
         return jsonb_build_object('ok', false, 'error', 'locked', 'locked_until', public.mfa_locked(p_user));
     end if;
@@ -367,12 +376,14 @@ begin
     v_verified := exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
                         and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz));
 
-    if p_purpose = 'login' then
+    if p_purpose in ('login', 'reauth') then
         if u.setup_at is null or u.phone is null then return jsonb_build_object('ok', false, 'error', 'no_setup'); end if;
+        if p_purpose = 'reauth' and not v_verified then return jsonb_build_object('ok', false, 'error', 'need_verify'); end if;
         v_phone := u.phone;
     else
-        -- 이미 설정한 계정의 번호 바꾸기·다시 설정은 인증을 마친 로그인에서만 (남이 자기 번호로 바꾸지 못하게)
+        -- 이미 설정한 계정의 번호 바꾸기·다시 설정은 인증을 마친 로그인 + 방금 본인 다시 확인한 뒤에만
         if u.setup_at is not null and not v_verified then return jsonb_build_object('ok', false, 'error', 'need_verify'); end if;
+        if u.setup_at is not null and not public.mfa_reauthed(p_user, p_session) then return jsonb_build_object('ok', false, 'error', 'need_reauth'); end if;
         v_phone := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
         if v_phone !~ '^01\d{8,9}$' then return jsonb_build_object('ok', false, 'error', 'bad_phone'); end if;
     end if;
@@ -406,6 +417,19 @@ begin
     if c.code_hash <> p_code_hash then return public.mfa_fail(p_user); end if;
 
     select * into u from public.mfa_users where user_id = p_user;
+    if p_purpose = 'reauth' then
+        if not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
+                        and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz)) then
+            return jsonb_build_object('ok', false, 'error', 'need_verify');
+        end if;
+        update public.mfa_codes set used_at = now() where id = c.id;
+        update public.mfa_sessions set reauth_at = now() where session_id = p_session and user_id = p_user;
+        update public.mfa_users set fail_count = 0, locked_until = null, updated_at = now() where user_id = p_user;
+        return jsonb_build_object('ok', true);
+    end if;
+    if p_purpose in ('setup', 'phone') and u.setup_at is not null and not public.mfa_reauthed(p_user, p_session) then
+        return jsonb_build_object('ok', false, 'error', 'need_reauth');
+    end if;
     if p_purpose = 'setup' then
         if u.setup_at is not null and not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
                         and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz)) then
@@ -457,7 +481,30 @@ begin
 end;
 $$;
 
--- 예비번호 바꾸기 (인증을 마친 로그인에서만). 알림 보낼 휴대폰을 돌려줌
+-- 바꾸기 전 본인 다시 확인: 지금 예비번호로 (틀리면 로그인과 같이 5번에 30분 잠김)
+create or replace function public.mfa_w_reauth_spare(p_secret text, p_user uuid, p_session uuid, p_spare text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+    u public.mfa_users;
+begin
+    perform public.mfa_check_secret(p_secret);
+    if public.mfa_locked(p_user) is not null then
+        return jsonb_build_object('ok', false, 'error', 'locked', 'locked_until', public.mfa_locked(p_user));
+    end if;
+    if not exists (select 1 from public.mfa_sessions where session_id = p_session and user_id = p_user
+                    and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz)) then
+        return jsonb_build_object('ok', false, 'error', 'need_verify');
+    end if;
+    select * into u from public.mfa_users where user_id = p_user;
+    if u.spare_hash is null then return jsonb_build_object('ok', false, 'error', 'no_spare'); end if;
+    if extensions.crypt(coalesce(p_spare, ''), u.spare_hash) <> u.spare_hash then return public.mfa_fail(p_user); end if;
+    update public.mfa_sessions set reauth_at = now() where session_id = p_session and user_id = p_user;
+    update public.mfa_users set fail_count = 0, locked_until = null, updated_at = now() where user_id = p_user;
+    return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- 예비번호 바꾸기 (인증을 마친 로그인 + 방금 본인 다시 확인한 뒤에만). 알림 보낼 휴대폰을 돌려줌
 create or replace function public.mfa_w_spare_change(p_secret text, p_user uuid, p_session uuid, p_spare text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -469,6 +516,7 @@ begin
                         and verified_at > coalesce(public.mfa_fresh_after(), '-infinity'::timestamptz)) then
         return jsonb_build_object('ok', false, 'error', 'need_verify');
     end if;
+    if not public.mfa_reauthed(p_user, p_session) then return jsonb_build_object('ok', false, 'error', 'need_reauth'); end if;
     select * into u from public.mfa_users where user_id = p_user;
     if u.setup_at is null then return jsonb_build_object('ok', false, 'error', 'no_setup'); end if;
     v_weak := public.mfa_spare_weak(p_spare, u.phone);
@@ -566,6 +614,8 @@ grant execute on function public.mfa_w_issue(text, uuid, uuid, text, text, text)
 grant execute on function public.mfa_w_verify(text, uuid, uuid, text, text, text, boolean, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.mfa_w_spare(text, uuid, uuid, text, boolean, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.mfa_w_spare_change(text, uuid, uuid, text) to anon, authenticated;
+grant execute on function public.mfa_w_reauth_spare(text, uuid, uuid, text) to anon, authenticated;
+revoke all on function public.mfa_reauthed(uuid, uuid) from public, anon, authenticated;
 
 -- =====================================================================
 -- 2) 로그인 팝업 공지
