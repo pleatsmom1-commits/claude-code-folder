@@ -10,7 +10,7 @@ const lit = v => v === null || v === undefined ? 'NULL' : "'" + String(v).replac
 const SECRET = pg('select secret from mfa_secret');
 const U = '00000000-0000-0000-0000-00000000000a';
 const S1 = '11111111-1111-1111-1111-111111111111', S2 = '22222222-2222-2222-2222-222222222222';
-pg(`delete from mfa_users; delete from mfa_devices; delete from mfa_sessions; delete from mfa_codes;
+pg(`delete from mfa_reset_requests; delete from mfa_users; delete from mfa_devices; delete from mfa_sessions; delete from mfa_codes;
     insert into auth.users(id,email) values ('${U}','s@x') on conflict do nothing;
     insert into profiles(id,company,role,phone,email) values ('${U}','가나샵','seller','010-1234-5678','s@x') on conflict(id) do update set phone=excluded.phone;`);
 
@@ -121,6 +121,17 @@ r = await call('spare', { spare: '000001' });
 ok(r.code === 'locked' && /30분/.test(r.error), '5번 틀리면 30분 잠금');
 r = await call('spare', { spare: '580274' });
 ok(r.code === 'locked', '잠긴 동안은 맞는 번호도 막기');
+
+// 잠기면 관리자에게 초기화 요청 → 관리자 휴대폰 알림 (자동으로 풀리지는 않음)
+sent = [];
+r = await call('reset-request', {}, { ...env, ADMIN_NOTIFY_PHONE: '010-5425-9060,010-4691-9060' });
+ok(r.ok && !r.already && sent.length === 2 && sent[0].to === '01054259060' && /초기화 요청/.test(sent[0].text), '잠김 → 관리자 2명에게 초기화 요청 알림', JSON.stringify(r)); console.log('  문자:', sent[0]?.text.replace(/\n/g, ' / '));
+r = await call('reset-request', {}, { ...env, ADMIN_NOTIFY_PHONE: '010-5425-9060' });
+ok(r.ok && r.already && sent.length === 2, '같은 요청은 한 번만 알림');
+ok(pg(`select count(*) from mfa_users where locked_until > now()`) === '1', '요청만으로는 잠김·설정이 풀리지 않음');
+pg(`update mfa_users set locked_until = null`);
+r = await call('reset-request', {});
+ok(r.code === 'not_locked', '잠기지 않았으면 요청 못 함');
 
 const p = placeOf(Object.assign(new Request('https://x', { headers: { 'CF-Connecting-IP': '223.38.1.2' } }), {}));
 ok(p.place === '' && p.ip === '223.38.***.***', '위치 정보 없을 때');

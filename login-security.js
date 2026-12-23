@@ -67,6 +67,7 @@
         return null;
     }
 
+    let lastApiCode = null;
     async function api(action, body) {
         const { data } = await sb().auth.getSession();
         const token = data?.session?.access_token;
@@ -78,6 +79,7 @@
                 body: JSON.stringify(body),
             });
             const j = await res.json().catch(() => ({}));
+            lastApiCode = res.ok ? null : j.code;
             if (!res.ok) return { error: j.error || `처리하지 못했어요. (HTTP ${res.status})`, code: j.code, locked_until: j.locked_until };
             return j;
         } catch (e) {
@@ -120,6 +122,26 @@
         if (!el) return;
         el.className = 'text-xs font-bold text-center ' + (ok ? 'text-emerald-700' : 'text-rose-600');
         el.textContent = text || '';
+        if (!ok && lastApiCode === 'locked') offerRequest();
+    }
+    // 5번 틀려 잠기면: 관리자에게 초기화 요청 버튼 (관리자가 전화로 본인 확인 뒤 초기화)
+    function offerRequest() {
+        const msg = m('mfa-msg');
+        if (!msg || m('mfa-reset-req')) return;
+        msg.insertAdjacentHTML('afterend', `<div id="mfa-reset-req" class="border border-rose-200 bg-rose-50 rounded-lg p-3 space-y-2 text-center">
+            <p class="text-[11px] text-rose-700 leading-relaxed">휴대폰 인증번호도 예비번호도 모르겠다면<br>관리자에게 2차 인증 <b>초기화를 요청</b>할 수 있어요.</p>
+            <button type="button" id="mfa-reset-btn" onclick="BamnatMfa._requestReset()" class="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs">관리자에게 초기화 요청하기</button>
+            <p class="text-[10px] text-slate-500">요청하면 밤낮딜리버리가 <b>가입하신 번호로 전화</b>해 본인인지 확인한 뒤 초기화해 드려요.</p></div>`);
+    }
+    async function requestReset() {
+        const btn = m('mfa-reset-btn');
+        busy(btn, true, true);
+        const r = await api('reset-request', {});
+        busy(btn, false);
+        const box = m('mfa-reset-req');
+        if (r.error) { if (box) box.querySelector('p').textContent = r.error; return; }
+        if (box) box.innerHTML = `<p class="text-xs font-bold text-emerald-700">✅ ${r.already ? '이미 요청했어요.' : '요청을 보냈어요.'} 밤낮딜리버리가 가입하신 번호로 연락드릴게요.</p>
+            <p class="text-[10px] text-slate-500">초기화되면 다시 로그인해서 처음부터 설정하면 돼요.</p>`;
     }
     function busy(btn, on, label) {
         if (!btn) return;
@@ -160,7 +182,8 @@
                 <h2 class="text-lg font-black mt-1">${s.periodic ? `${esc(s.device_days)}일마다 하는 정기 확인이에요` : '처음 쓰는 기기예요'}</h2>
                 <p class="text-xs text-slate-500 mt-1 leading-relaxed">${s.periodic ? '평소 쓰던 기기도 안전을 위해 가끔 한 번 더 확인해요.<br>' : ''}다른 사람이 내 정보를 보지 못하도록<br>등록된 휴대폰 <b class="text-slate-800">${esc(s.phone_masked)}</b>으로 인증번호를 보내 확인할게요.</p>
                 <p class="text-[11px] text-slate-500 bg-slate-50 rounded-lg py-1 mt-2">${esc(deviceLabel())}</p></div>
-            ${s.locked_until ? `<p class="text-sm font-bold text-rose-600 text-center">${esc(lockText(s.locked_until))}</p>` : ''}
+            ${s.locked_until ? `<p class="text-sm font-bold text-rose-600 text-center">${esc(lockText(s.locked_until))}</p>
+                <div class="text-center"><button type="button" onclick="BamnatMfa._lockedHelp()" class="text-xs font-bold text-rose-600 underline">휴대폰·예비번호를 모두 모르겠어요</button></div>` : ''}
             <button type="button" id="mfa-send" onclick="BamnatMfa._send('login')" class="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg text-sm">인증번호 받기</button>
             <div id="mfa-code-area" class="hidden space-y-3">
                 <input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="인증번호 6자리"
@@ -208,7 +231,8 @@
                 <h2 class="text-lg font-black mt-1">로그인 보안 설정</h2>
                 <p class="text-xs text-slate-500 mt-1 leading-relaxed">다른 사람이 내 정보를 못 보도록 딱 한 번만 설정해 주세요.<br>설정한 뒤에는 <b>처음 쓰는 PC·휴대폰</b>이나 <b>정기 확인 날</b>에만 인증번호를 물어봐요.</p></div>
             ${s.required_from && !ctx.voluntary ? '' : ''}
-            ${s.locked_until ? `<p class="text-sm font-bold text-rose-600 text-center">${esc(lockText(s.locked_until))}</p>` : ''}
+            ${s.locked_until ? `<p class="text-sm font-bold text-rose-600 text-center">${esc(lockText(s.locked_until))}</p>
+                <div class="text-center"><button type="button" onclick="BamnatMfa._lockedHelp()" class="text-xs font-bold text-rose-600 underline">휴대폰·예비번호를 모두 모르겠어요</button></div>` : ''}
             <div><label class="block text-xs font-bold text-slate-700 mb-1">1. 인증번호 받을 휴대폰</label>
                 <div class="flex gap-2"><input id="mfa-phone" inputmode="tel" value="${esc(ctx.phone || '')}" placeholder="010-0000-0000" class="flex-1 min-w-0 px-3 py-2 border rounded-lg text-sm focus:outline-indigo-500">
                 <button type="button" id="mfa-send" onclick="BamnatMfa._send('setup')" class="shrink-0 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg">번호 받기</button></div>
@@ -502,9 +526,9 @@
     function adminButton(p) {
         const m = adminMap && adminMap.get(p.id);
         if (!m || !m.setup_at) return '';
-        const label = m.locked_until ? '🔒 잠김·2차 인증 초기화' : '🔐 2차 인증 초기화';
+        const label = m.request_at ? '📩 초기화 요청 왔어요' : m.locked_until ? '🔒 잠김·2차 인증 초기화' : '🔐 2차 인증 초기화';
         return `<button data-id="${esc(p.id)}" onclick="BamnatMfa.adminReset(this.dataset.id)" title="2차 인증 설정 ${esc(kst(m.setup_at).slice(0, 10))} · 기억된 기기 ${m.devices}개"
-            class="px-2 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 font-bold rounded text-[11px]">${label}</button>`;
+            class="px-2 py-1 ${m.request_at ? 'bg-rose-600 text-white hover:bg-rose-700 animate-pulse' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'} font-bold rounded text-[11px]">${label}</button>`;
     }
     async function adminReset(id) {
         const p = (typeof sellerProfiles !== 'undefined' ? sellerProfiles : []).find(x => x.id === id) || {};
@@ -519,6 +543,7 @@
         gate, openSetup, renderMyPage, loadAdminMap, adminButton, adminReset, deviceToken,
         close: () => { closeCard(); ctx = null; }, logout,
         get state() { return lastState; },
+        _requestReset: requestReset, _lockedHelp: () => { lastApiCode = 'locked'; offerRequest(); },
         _skip: skip, _reauth: reauth, _reauthSpare: reauthSpare, _send: send, _verify: verify, _spare: spare, _spareScreen: showSpare, _codeScreen: showCode,
         _toggle: id => $(id)?.classList.toggle('hidden'), _changePhone: changePhone, _changeSpare: changeSpare,
         _forget: forget, _forgetOthers: forgetOthers, _spareWeak: spareWeak,
