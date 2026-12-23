@@ -40,6 +40,8 @@ create table if not exists public.mfa_config (
 alter table public.mfa_config add column if not exists device_days int not null default 14;
 -- 이 날까지는 아직 설정 안 한 아이디도 [다음에 할게요]로 미룰 수 있음
 alter table public.mfa_config add column if not exists skip_until timestamptz;
+-- 먼저 시험할 아이디만 필수로 (비어 있으면 모든 아이디)
+alter table public.mfa_config add column if not exists pilot_users uuid[];
 insert into public.mfa_config (id) values (1) on conflict (id) do nothing;
 alter table public.mfa_config enable row level security;
 drop policy if exists mfa_config_read on public.mfa_config;
@@ -145,7 +147,8 @@ $$;
 create or replace function public.mfa_required(p_user uuid)
 returns boolean language sql stable security definer set search_path = public as $$
     select exists (select 1 from public.mfa_users where user_id = p_user and setup_at is not null)
-        or exists (select 1 from public.mfa_config where required_from is not null and now() >= required_from);
+        or exists (select 1 from public.mfa_config where required_from is not null and now() >= required_from
+                     and (pilot_users is null or p_user = any(pilot_users)));
 $$;
 
 -- 쉬운 예비번호 막기 (같은 숫자, 연속 숫자, 같은 묶음 반복, 휴대폰 뒷자리)
