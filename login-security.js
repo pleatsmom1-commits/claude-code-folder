@@ -482,10 +482,13 @@
     const safeUrl = u => /^(https?:\/\/|\/)/.test(String(u || '')) ? String(u) : '';
 
     // ---- 셀러: 로그인하면 팝업 ----
-    let queue = [];
+    let queue = [], loadingPopups = false;
     async function showForSeller() {
         if (!sb() || (typeof viewAsMode !== 'undefined' && viewAsMode)) return;
-        const { data, error } = await sb().rpc('login_popups_for_me');
+        if (loadingPopups || !popupRoot().classList.contains('hidden')) return;   // 이미 떠 있으면(로그인 신호가 두 번 와도) 그대로 둠
+        loadingPopups = true;
+        let data, error;
+        try { ({ data, error } = await sb().rpc('login_popups_for_me')); } finally { loadingPopups = false; }
         if (error || !data) return;
         const today = kstToday();
         queue = data.filter(p => {
@@ -550,11 +553,13 @@
     }
     function closePopup(i, confirmed) {
         const p = queue[i];
-        if (!p) return;
-        if (confirmed && !previewMode) sb().rpc('login_popup_seen', { p_id: p.id, p_confirm: true }).then(() => {}, () => {});
-        p._closed = true;
-        popupRoot().querySelector(`[data-popup="${i}"]`)?.remove();
-        if (queue.every(x => x._closed)) { queue = []; hideRoot(); }
+        if (p) {
+            if (confirmed && !previewMode) sb().rpc('login_popup_seen', { p_id: p.id, p_confirm: true }).then(() => {}, () => {});
+            p._closed = true;
+        }
+        const root = popupRoot();
+        root.querySelector(`[data-popup="${i}"]`)?.remove();
+        if (!root.querySelector('[data-popup]')) { queue = []; hideRoot(); }   // 남은 팝업이 없으면 바탕까지 닫기
     }
     // days=1: 오늘까지, days=7: 오늘 포함 7일 동안 안 보기 (이 기기에서)
     function hideDays(i, days) {

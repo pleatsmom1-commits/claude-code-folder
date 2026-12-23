@@ -319,8 +319,11 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   ok(await E.page.isVisible('#login-popup >> text=가나샵님, 12월 31일'), '{상호} → 업체 이름으로 바뀜');
   ok(await E.page.isVisible('#login-popup [data-popup] >> text=다음에 할게요'), '2차 인증 안내 팝업은 [다음에 할게요]로 닫기');
   await E.page.screenshot({ path: path.join(OUT, 'mfa-7-two-popups.png') });
+  await E.page.evaluate(() => Promise.all([BamnatPopups.showForSeller(), BamnatPopups.showForSeller()]));   // 로그인 신호 두 번
   await E.page.click('#login-popup >> text=다음에 할게요');
   ok(await E.page.locator('#login-popup [data-popup]').count() === 1, '하나 닫아도 다른 팝업은 그대로');
+  await E.page.click('#login-popup >> text=닫기');
+  ok(await E.page.isHidden('#login-popup'), '마지막 팝업 [닫기] → 모두 닫힘');
   await E.page.reload();
   await E.page.waitForSelector('#seller-dashboard:not(.hidden)', { timeout: 10000 });
   await E.page.waitForTimeout(800);
