@@ -144,7 +144,7 @@ const MESSAGES = {
 function fail(r) {
   const status = r.error === 'mfa_secret_mismatch' ? 503 : 400;
   const msg = r.error === 'weak' ? r.message
-    : r.error === 'wrong' ? `${MESSAGES.wrong} (앞으로 ${r.left}번 더 틀리면 10분 잠겨요)`
+    : r.error === 'wrong' ? `${MESSAGES.wrong} 남은 기회 ${r.left}번 (모두 틀리면 10분 동안 잠겨요)`
     : r.error === 'mfa_secret_mismatch' ? '서버 비밀값(MFA_SECRET)이 DB 와 달라요. 관리자에게 알려 주세요.'
     : MESSAGES[r.error] || r.message || '처리하지 못했어요. 잠시 뒤 다시 해 주세요.';
   return json({ error: msg, code: r.error, left: r.left, locked_until: r.locked_until }, status);
