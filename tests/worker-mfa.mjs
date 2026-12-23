@@ -65,7 +65,7 @@ session = S2; sent = [];
 r = await call('send', { purpose: 'login' });
 ok(r.ok && r.phone_masked === '010-****-5678', '새 기기 로그인 번호 보내기');
 r = await call('verify', { purpose: 'login', code: '000000' });
-ok(r.code === 'wrong' && r.left === 4 && /4번/.test(r.error), '틀리면 남은 횟수: ' + r.error);
+ok(r.code === 'wrong' && r.left === 9 && /9번/.test(r.error), '틀리면 남은 횟수: ' + r.error);
 r = await call('verify', { purpose: 'login', code: lastCode(), remember: false });
 ok(r.ok && pg(`select count(*) from mfa_sessions where session_id='${S2}'`) === '1', '인증번호로 로그인 인증');
 ok(pg('select count(*) from mfa_devices') === '1', '기억 안 함 → 기기 추가 안 됨');
@@ -115,12 +115,33 @@ ok(r.code === 'need_verify', '인증 전 로그인은 번호 바꾸기 막기');
 r = await call('send', { purpose: 'setup', phone: '01011112222' });
 ok(r.code === 'need_verify', '인증 전 로그인은 다시 설정 막기');
 
-// 5번 틀리면 잠김
-for (let i = 0; i < 4; i++) await call('spare', { spare: '000001' });
+// 3번 넘게 틀리면 셀러에게 알림(10분에 한 번), 10번 틀리면 10분 잠김
+pg(`update mfa_users set fail_count = 0, alert_at = null`);
+sent = [];
+for (let i = 0; i < 2; i++) await call('spare', { spare: '000001' });
+ok(sent.length === 0, '2번 틀릴 때까지는 알림 없음');
+await call('spare', { spare: '000001' });
+ok(sent.length === 1 && sent[0].to === '01099998888' && /2차 인증\(예비번호\)을 여러 번 틀렸어요/.test(sent[0].text), '3번째 틀리면 셀러에게 문자 알림'); console.log('  문자:', sent[0]?.text.replace(/\n/g, ' / '));
+for (let i = 0; i < 6; i++) await call('spare', { spare: '000001' });
+ok(sent.length === 1, '10분 안에는 알림 한 번만');
 r = await call('spare', { spare: '000001' });
-ok(r.code === 'locked' && /30분/.test(r.error), '5번 틀리면 30분 잠금');
+ok(r.code === 'locked' && /10분/.test(r.error), '10번 틀리면 10분 잠금: ' + r.error);
 r = await call('spare', { spare: '580274' });
 ok(r.code === 'locked', '잠긴 동안은 맞는 번호도 막기');
+
+// 로그인 화면 비밀번호 틀림 → 1시간에 3번 넘으면 셀러에게 문자 (없는 아이디도 똑같이 ok)
+const pwReq = (email, ip = '1.2.3.4') => { const req = new Request('https://test/api/mfa/pw-fail', { method: 'POST', body: JSON.stringify({ email, label: 'Windows · 엣지' }), headers: { 'CF-Connecting-IP': ip } }); Object.defineProperty(req, 'cf', { value: { country: 'KR', region: 'Busan', city: 'Haeundae-gu' } }); return handleMfa(req, env, 'pw-fail').then(x => x.json()); };
+pg(`delete from login_pw_fails; delete from login_pw_alerts;`);
+const sellerEmail = pg(`select email from profiles where id='${U}'`);
+sent = [];
+r = await pwReq(sellerEmail); await pwReq(sellerEmail.toUpperCase());
+ok(r.ok && sent.length === 0, '비밀번호 2번 틀림까지는 알림 없음');
+await pwReq(sellerEmail);
+ok(sent.length === 1 && /비밀번호를 3번 틀리며/.test(sent[0].text) && /부산/.test(sent[0].text), '비밀번호 3번 틀리면 셀러에게 문자', JSON.stringify(sent)); console.log('  문자:', sent[0]?.text.replace(/\n/g, ' / '));
+await pwReq(sellerEmail); await pwReq(sellerEmail);
+ok(sent.length === 1, '비밀번호 알림도 10분에 한 번만');
+r = await pwReq('nobody@x.com'); await pwReq('nobody@x.com'); r = await pwReq('nobody@x.com');
+ok(r.ok && sent.length === 1, '없는 아이디는 알림 없이 똑같이 ok');
 
 // 잠기면 관리자에게 초기화 요청 → 관리자 휴대폰 알림 (자동으로 풀리지는 않음)
 sent = [];

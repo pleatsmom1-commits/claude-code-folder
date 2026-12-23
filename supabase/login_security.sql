@@ -3,7 +3,7 @@
 --  여러 번 실행해도 안전합니다. 기존 표·데이터는 건드리지 않고 새 표·함수만 만듭니다.
 --
 --  1) 2차 인증
---   - 처음 쓰는 기기로 로그인하면 등록 휴대폰으로 6자리 인증번호(3분, 5번 틀리면 30분 잠금)
+--   - 처음 쓰는 기기로 로그인하면 등록 휴대폰으로 6자리 인증번호(3분, 10번 틀리면 10분 잠금, 3번 넘게 틀리면 셀러에게 문자 알림)
 --   - 휴대폰이 없으면 셀러가 직접 정한 6자리 예비번호 (쓰면 등록 휴대폰으로 알림)
 --   - 한 번 인증한 기기는 기억 (기기 목록에서 지우기 가능)
 --   - 인증번호는 서버(Cloudflare)만 알고, DB 에는 알아볼 수 없게 바꾼 값만 저장합니다.
@@ -98,7 +98,27 @@ create index if not exists mfa_devices_user_idx on public.mfa_devices (user_id);
 alter table public.mfa_devices enable row level security;
 revoke all on public.mfa_devices from anon, authenticated;
 
--- 5번 틀려 잠긴 셀러가 보내는 [관리자에게 초기화 요청] (관리자가 전화로 본인 확인 뒤 초기화)
+-- 틀렸을 때 셀러에게 보낸 마지막 알림 시각 (10분에 한 번까지)
+alter table public.mfa_users add column if not exists alert_at timestamptz;
+
+-- 로그인 화면에서 비밀번호를 틀린 기록 (3번 넘으면 셀러에게 문자, 10분에 한 번까지)
+create table if not exists public.login_pw_fails (
+    id         bigint generated always as identity primary key,
+    email      text not null,
+    ip         text,
+    created_at timestamptz not null default now()
+);
+create index if not exists login_pw_fails_email_idx on public.login_pw_fails (email, created_at desc);
+alter table public.login_pw_fails enable row level security;
+revoke all on public.login_pw_fails from anon, authenticated;
+create table if not exists public.login_pw_alerts (
+    email   text primary key,
+    sent_at timestamptz not null
+);
+alter table public.login_pw_alerts enable row level security;
+revoke all on public.login_pw_alerts from anon, authenticated;
+
+-- 10번 틀려 잠긴 셀러가 보내는 [관리자에게 초기화 요청] (관리자가 전화로 본인 확인 뒤 초기화)
 create table if not exists public.mfa_reset_requests (
     id         bigint generated always as identity primary key,
     user_id    uuid not null references auth.users (id) on delete cascade,
@@ -203,20 +223,29 @@ begin
 end;
 $$;
 
--- 틀렸을 때 횟수 올리기 (5번 틀리면 30분 잠금). 남은 횟수 돌려줌 (0 이면 잠김)
+-- 틀렸을 때 횟수 올리기 (10번 틀리면 10분 잠금). 남은 횟수 돌려줌.
+-- 3번 넘게 틀리면 셀러 휴대폰으로 알림 보낼 번호(alert_phone)도 돌려줌 (10분에 한 번까지)
 create or replace function public.mfa_fail(p_user uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
     v_count int;
+    v_alert text;
+    u public.mfa_users;
 begin
     insert into public.mfa_users (user_id, fail_count) values (p_user, 1)
-    on conflict (user_id) do update set fail_count = public.mfa_users.fail_count + 1, updated_at = now()
-    returning fail_count into v_count;
-    if v_count >= 5 then
-        update public.mfa_users set fail_count = 0, locked_until = now() + interval '30 minutes' where user_id = p_user;
-        return jsonb_build_object('ok', false, 'error', 'locked', 'locked_until', now() + interval '30 minutes');
+    on conflict (user_id) do update set updated_at = now(),
+        fail_count = case when public.mfa_users.updated_at < now() - interval '1 hour' then 1 else public.mfa_users.fail_count + 1 end
+    returning * into u;
+    v_count := u.fail_count;
+    if v_count >= 3 and u.phone is not null and (u.alert_at is null or u.alert_at < now() - interval '10 minutes') then
+        update public.mfa_users set alert_at = now() where user_id = p_user;
+        v_alert := u.phone;
     end if;
-    return jsonb_build_object('ok', false, 'error', 'wrong', 'left', 5 - v_count);
+    if v_count >= 10 then
+        update public.mfa_users set fail_count = 0, locked_until = now() + interval '10 minutes' where user_id = p_user;
+        return jsonb_build_object('ok', false, 'error', 'locked', 'locked_until', now() + interval '10 minutes', 'alert_phone', v_alert);
+    end if;
+    return jsonb_build_object('ok', false, 'error', 'wrong', 'left', 10 - v_count, 'alert_phone', v_alert);
 end;
 $$;
 
@@ -493,7 +522,7 @@ begin
 end;
 $$;
 
--- 바꾸기 전 본인 다시 확인: 지금 예비번호로 (틀리면 로그인과 같이 5번에 30분 잠김)
+-- 바꾸기 전 본인 다시 확인: 지금 예비번호로 (틀리면 로그인과 같이 10번에 10분 잠김)
 create or replace function public.mfa_w_reauth_spare(p_secret text, p_user uuid, p_session uuid, p_spare text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -513,6 +542,49 @@ begin
     update public.mfa_sessions set reauth_at = now() where session_id = p_session and user_id = p_user;
     update public.mfa_users set fail_count = 0, locked_until = null, updated_at = now() where user_id = p_user;
     return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- 비밀번호 틀림 기록 (로그인 화면이 알려 줌, 로그인 전이라 이메일로). 알림 보낼 휴대폰을 돌려줌.
+-- 있는 아이디인지는 알려 주지 않음 (늘 ok). 같은 인터넷 주소에서 너무 많이 오면 기록하지 않음.
+create or replace function public.mfa_w_pw_fail(p_secret text, p_email text, p_ip text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+    v_email text := lower(trim(coalesce(p_email, '')));
+    v_prof public.profiles;
+    v_phone text;
+    v_cnt int;
+begin
+    perform public.mfa_check_secret(p_secret);
+    if v_email !~ '^[^@\s]+@[^@\s]+$' then return jsonb_build_object('ok', true); end if;
+    if (select count(*) from public.login_pw_fails where ip = p_ip and created_at > now() - interval '1 hour') >= 60 then
+        return jsonb_build_object('ok', true);
+    end if;
+    insert into public.login_pw_fails (email, ip) values (v_email, left(p_ip, 60));
+    if random() < 0.02 then delete from public.login_pw_fails where created_at < now() - interval '7 days'; end if;
+    select count(*) into v_cnt from public.login_pw_fails where email = v_email and created_at > now() - interval '1 hour';
+    if v_cnt < 3 then return jsonb_build_object('ok', true); end if;
+    select p.* into v_prof from auth.users au join public.profiles p on p.id = au.id where lower(au.email) = v_email limit 1;
+    if v_prof.id is null then select * into v_prof from public.profiles where lower(email) = v_email limit 1; end if;
+    if v_prof.id is null then return jsonb_build_object('ok', true); end if;
+    v_phone := coalesce((select phone from public.mfa_users where user_id = v_prof.id), v_prof.phone);
+    if v_phone is null then return jsonb_build_object('ok', true); end if;
+    if exists (select 1 from public.login_pw_alerts where email = v_email and sent_at > now() - interval '10 minutes') then
+        return jsonb_build_object('ok', true);
+    end if;
+    insert into public.login_pw_alerts (email, sent_at) values (v_email, now())
+    on conflict (email) do update set sent_at = now();
+    return jsonb_build_object('ok', true, 'alert_phone', v_phone, 'count', v_cnt);
+end;
+$$;
+
+-- 관리자: 잠금만 풀기 (휴대폰·예비번호·기억된 기기는 그대로)
+create or replace function public.mfa_admin_unlock(p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+    if not public.is_admin() then raise exception '관리자만 할 수 있어요.'; end if;
+    update public.mfa_users set locked_until = null, fail_count = 0, updated_at = now() where user_id = p_user;
+    update public.mfa_reset_requests set done_at = now() where user_id = p_user and done_at is null;
 end;
 $$;
 
@@ -652,6 +724,8 @@ grant execute on function public.mfa_w_spare(text, uuid, uuid, text, boolean, te
 grant execute on function public.mfa_w_spare_change(text, uuid, uuid, text) to anon, authenticated;
 grant execute on function public.mfa_w_reauth_spare(text, uuid, uuid, text) to anon, authenticated;
 grant execute on function public.mfa_w_reset_request(text, uuid, uuid, text) to anon, authenticated;
+grant execute on function public.mfa_w_pw_fail(text, text, text) to anon, authenticated;
+grant execute on function public.mfa_admin_unlock(uuid) to authenticated;
 revoke all on function public.mfa_reauthed(uuid, uuid) from public, anon, authenticated;
 
 -- =====================================================================
