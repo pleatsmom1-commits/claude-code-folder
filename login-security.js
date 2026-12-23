@@ -498,7 +498,13 @@
         if (queue.length) renderPopup();
     }
     // 팝업은 한 장씩 넘기지 않고, 여러 장을 나란히 따로 띄웁니다 (휴대폰은 위아래로)
+    // {상호} → 로그인한 업체 이름 (미리보기는 그대로)
+    const withCompany = (t, preview) => {
+        const c = !preview && typeof currentSellerAccount !== 'undefined' && currentSellerAccount?.company;
+        return String(t || '').replace(/\{상호\}/g, c || (preview ? '{상호}' : '대표'));
+    };
     function popupHtml(p, i, preview) {
+        p = { ...p, title: withCompany(p.title, preview), body: withCompany(p.body, preview) };
         const mfaPop = p.btn_url === '#mfa-setup';
         const btn = p.btn_label && (mfaPop || safeUrl(p.btn_url))
             ? `<button type="button" onclick="BamnatPopups._go(${i})" class="w-full py-2 text-center border-2 border-indigo-200 rounded-lg text-sm font-bold text-indigo-600 hover:bg-indigo-50">${esc(p.btn_label)}</button>` : '';

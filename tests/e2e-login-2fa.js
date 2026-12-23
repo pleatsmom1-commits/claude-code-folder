@@ -284,7 +284,7 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   pg(`update mfa_config set device_days = 14`);
   await D.page.click('text=+ 새 팝업 만들기');
   await D.page.fill('#pf-title', '🎄 연말 택배 마감 안내');
-  await D.page.fill('#pf-body', '12월 31일은 오후 1시까지 접수한 주문만 출고돼요.');
+  await D.page.fill('#pf-body', '{상호}님, 12월 31일은 오후 1시까지 접수한 주문만 출고돼요.');
   await D.page.check('#pf-hide-week');
   await D.page.click('#pf-save');
   await D.page.waitForSelector('#admin-popups-panel >> text=🎄 연말 택배 마감 안내');
@@ -316,6 +316,7 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await E.page.waitForSelector('#login-popup:not(.hidden)', { timeout: 5000 });
   ok(await E.page.locator('#login-popup [data-popup]').count() === 2, '팝업 두 개가 따로 동시에 뜸');
   ok(!(await E.page.isVisible('#login-popup >> text=다음 공지')), '[다음 공지] 버튼 없음');
+  ok(await E.page.isVisible('#login-popup >> text=가나샵님, 12월 31일'), '{상호} → 업체 이름으로 바뀜');
   ok(await E.page.isVisible('#login-popup [data-popup] >> text=다음에 할게요'), '2차 인증 안내 팝업은 [다음에 할게요]로 닫기');
   await E.page.screenshot({ path: path.join(OUT, 'mfa-7-two-popups.png') });
   await E.page.click('#login-popup >> text=다음에 할게요');
