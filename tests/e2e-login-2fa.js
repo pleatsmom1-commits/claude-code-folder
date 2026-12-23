@@ -25,7 +25,7 @@ const users = {
   'seller@x.com': { id: ids.seller, pw: 'password1' },
   'admin@x.com': { id: ids.admin, pw: 'adminpass1' },
 };
-pg(`delete from login_popup_views; delete from login_popups; delete from mfa_devices; delete from mfa_sessions; delete from mfa_codes; delete from mfa_users;
+pg(`delete from mfa_reset_requests; delete from login_popup_views; delete from login_popups; delete from mfa_devices; delete from mfa_sessions; delete from mfa_codes; delete from mfa_users;
     update mfa_config set required_from = null;
     insert into auth.users(id,email) values ('${ids.seller}','seller@x.com'),('${ids.admin}','admin@x.com') on conflict do nothing;
     insert into profiles(id,email,company,name,phone,role,status,admin_level) values
@@ -295,6 +295,25 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await A.page.evaluate(() => { document.getElementById('login-popup')?.classList.add('hidden'); openMyPage(); });
   await A.page.waitForSelector('#mypage-security >> text=번호 바꾸기');
 
+  // 4-3) 새 기기에서 예비번호 5번 틀림 → 잠김 → [관리자에게 초기화 요청]
+  const L = await newPage(browser, BUSAN, MAC);
+  await login(L.page, 'seller@x.com', 'password1');
+  await L.page.waitForSelector('#mfa-screen:not(.hidden) >> text=처음 쓰는 기기', { timeout: 10000 });
+  await L.page.click('text=휴대폰이 없어요');
+  for (let i = 0; i < 5; i++) {
+    await L.page.fill('#mfa-screen #mfa-spare', '000001');
+    await L.page.click('#mfa-screen #mfa-ok');
+    await L.page.waitForFunction(n => /맞지 않아요|잠겼어요/.test(document.querySelector('#mfa-screen #mfa-msg')?.textContent || '') && window.__n !== n, i).catch(() => {});
+    await L.page.waitForTimeout(300);
+  }
+  await L.page.waitForSelector('#mfa-screen #mfa-reset-btn', { timeout: 5000 }).then(() => ok(true, '5번 틀려 잠기면 [관리자에게 초기화 요청하기] 버튼'), () => ok(false, '5번 틀려 잠기면 [관리자에게 초기화 요청하기] 버튼'));
+  const before2 = sms.length;
+  await L.page.click('#mfa-screen #mfa-reset-btn');
+  await L.page.waitForSelector('#mfa-screen >> text=요청을 보냈어요');
+  await L.page.screenshot({ path: path.join(OUT, 'mfa-9-reset-request.png') });
+  ok(sms.length > before2 && /초기화 요청/.test(sms.at(-1).text), '관리자 휴대폰으로 초기화 요청 알림');
+  ok(pg(`select count(*) from mfa_reset_requests where user_id='${ids.seller}' and done_at is null`) === '1', '초기화 요청 저장');
+
   // 5) 관리자: 팝업 공지 탭, 2차 인증 초기화
   const D = await newPage(browser, SEOUL, WIN);
   await login(D.page, 'admin@x.com', 'adminpass1', true);
@@ -318,11 +337,13 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   ok(await D.page.isVisible('#admin-popups-panel >> text=🎄 연말 택배 마감 안내') && pg(`select (start_at <= now() and start_at > now() - interval '5 minutes')::text from login_popups where title like '%연말%'`) === 'true', '시작 시간 한국시간 그대로 (바로 켜짐)');
   await D.page.screenshot({ path: path.join(OUT, 'mfa-6-admin-popups.png'), fullPage: false });
   await D.page.evaluate(() => switchAdminTab('sellers'));
-  await D.page.waitForSelector('#seller-admin-list button:has-text("2차 인증 초기화")', { timeout: 8000 });
-  await D.page.click('#seller-admin-list button:has-text("2차 인증 초기화")');
+  await D.page.waitForSelector('#seller-admin-list button:has-text("초기화 요청 왔어요")', { timeout: 8000 })
+    .then(() => ok(true, '관리자 셀러 목록: [📩 초기화 요청 왔어요] 표시'), () => ok(false, '관리자 셀러 목록: [📩 초기화 요청 왔어요] 표시'));
+  await D.page.click('#seller-admin-list button[onclick*="adminReset"]');
   await D.page.waitForFunction(() => true);
   await new Promise(r => setTimeout(r, 1500));
   ok(pg(`select count(*) from mfa_users where user_id='${ids.seller}'`) === '0' && pg(`select count(*) from mfa_devices where user_id='${ids.seller}'`) === '0', '관리자 초기화 → 셀러 2차 인증 지워짐');
+  ok(pg(`select count(*) from mfa_reset_requests where done_at is null`) === '0', '초기화하면 요청도 처리됨');
   ok(pg(`select count(*) from admin_activity where table_name='mfa_users'`) !== '0', '초기화 작업 기록 남음');
 
   // 5-2) [내 정보] 칸이 화면에 남아 있는 채로 설정 창을 열어도 인증번호 입력 칸이 보여야 함

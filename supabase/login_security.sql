@@ -98,6 +98,18 @@ create index if not exists mfa_devices_user_idx on public.mfa_devices (user_id);
 alter table public.mfa_devices enable row level security;
 revoke all on public.mfa_devices from anon, authenticated;
 
+-- 5번 틀려 잠긴 셀러가 보내는 [관리자에게 초기화 요청] (관리자가 전화로 본인 확인 뒤 초기화)
+create table if not exists public.mfa_reset_requests (
+    id         bigint generated always as identity primary key,
+    user_id    uuid not null references auth.users (id) on delete cascade,
+    place      text,
+    created_at timestamptz not null default now(),
+    done_at    timestamptz
+);
+create index if not exists mfa_reset_requests_user_idx on public.mfa_reset_requests (user_id, created_at desc);
+alter table public.mfa_reset_requests enable row level security;
+revoke all on public.mfa_reset_requests from anon, authenticated;
+
 -- 인증을 마친 로그인 (로그인 1번 = session_id 1개)
 create table if not exists public.mfa_sessions (
     session_id  uuid primary key,
@@ -504,6 +516,27 @@ begin
 end;
 $$;
 
+-- 잠긴 셀러: 관리자에게 초기화 요청 (잠긴 동안만, 하루 3번까지). 관리자 알림에 쓸 업체 정보를 돌려줌
+create or replace function public.mfa_w_reset_request(p_secret text, p_user uuid, p_session uuid, p_place text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+    v_prof public.profiles;
+begin
+    perform public.mfa_check_secret(p_secret);
+    if public.mfa_locked(p_user) is null then return jsonb_build_object('ok', false, 'error', 'not_locked'); end if;
+    if exists (select 1 from public.mfa_reset_requests where user_id = p_user and done_at is null
+                and created_at > now() - interval '1 day') then
+        return jsonb_build_object('ok', true, 'already', true);
+    end if;
+    if (select count(*) from public.mfa_reset_requests where user_id = p_user and created_at > now() - interval '1 day') >= 3 then
+        return jsonb_build_object('ok', false, 'error', 'too_many');
+    end if;
+    insert into public.mfa_reset_requests (user_id, place) values (p_user, left(p_place, 60));
+    select * into v_prof from public.profiles where id = p_user;
+    return jsonb_build_object('ok', true, 'already', false, 'company', v_prof.company, 'name', v_prof.name, 'phone', v_prof.phone);
+end;
+$$;
+
 -- 예비번호 바꾸기 (인증을 마친 로그인 + 방금 본인 다시 확인한 뒤에만). 알림 보낼 휴대폰을 돌려줌
 create or replace function public.mfa_w_spare_change(p_secret text, p_user uuid, p_session uuid, p_spare text)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -531,11 +564,13 @@ $$;
 -- 관리자
 -- ---------------------------------------------------------------------
 -- 계정별 2차 인증 상태 (셀러 관리 목록 표시용)
+drop function if exists public.mfa_admin_list();
 create or replace function public.mfa_admin_list()
-returns table (user_id uuid, setup_at timestamptz, devices int, locked_until timestamptz)
+returns table (user_id uuid, setup_at timestamptz, devices int, locked_until timestamptz, request_at timestamptz)
 language sql stable security definer set search_path = public as $$
     select u.user_id, u.setup_at, (select count(*)::int from public.mfa_devices d where d.user_id = u.user_id),
-           case when u.locked_until > now() then u.locked_until end
+           case when u.locked_until > now() then u.locked_until end,
+           (select max(r.created_at) from public.mfa_reset_requests r where r.user_id = u.user_id and r.done_at is null)
       from public.mfa_users u
      where public.is_admin();
 $$;
@@ -554,6 +589,7 @@ begin
     delete from public.mfa_sessions where user_id = p_user;
     delete from public.mfa_codes where user_id = p_user;
     delete from public.mfa_users where user_id = p_user;
+    update public.mfa_reset_requests set done_at = now() where user_id = p_user and done_at is null;
     -- 작업 기록 (supabase/staff_activity.sql 이 있으면)
     if to_regclass('public.admin_activity') is not null then
         execute 'insert into public.admin_activity (actor_id, actor_name, actor_level, table_name, action, row_key, info)
@@ -615,6 +651,7 @@ grant execute on function public.mfa_w_verify(text, uuid, uuid, text, text, text
 grant execute on function public.mfa_w_spare(text, uuid, uuid, text, boolean, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.mfa_w_spare_change(text, uuid, uuid, text) to anon, authenticated;
 grant execute on function public.mfa_w_reauth_spare(text, uuid, uuid, text) to anon, authenticated;
+grant execute on function public.mfa_w_reset_request(text, uuid, uuid, text) to anon, authenticated;
 revoke all on function public.mfa_reauthed(uuid, uuid) from public, anon, authenticated;
 
 -- =====================================================================

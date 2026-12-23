@@ -4,12 +4,14 @@
 //  - POST /api/mfa/verify       : 인증번호 확인 (setup 이면 휴대폰·예비번호 저장, phone 이면 번호 바꾸기)
 //  - POST /api/mfa/spare        : 예비번호로 들어가기 → 등록 휴대폰으로 "예비번호로 로그인했어요" 알림
 //  - POST /api/mfa/spare-change : 예비번호 바꾸기 → 등록 휴대폰으로 알림
+//  - POST /api/mfa/reset-request: 5번 틀려 잠겼을 때 관리자에게 초기화 요청 → 관리자 휴대폰으로 알림
 //  - POST /api/mfa/reauth-spare : 번호·예비번호 바꾸기 전 본인 다시 확인 (지금 예비번호). 휴대폰으로 하려면 send/verify purpose=reauth
 //  인증번호는 이 서버만 알고, DB 에는 알아볼 수 없게 바꾼 값만 저장합니다.
 //  DB 함수는 Cloudflare 비밀값 MFA_SECRET 이 DB 의 값과 같아야만 실행됩니다 (login_security.sql 이 만든 값).
 //  SOLAPI_MFA_TEMPLATE_ID(카카오 검수 받은 인증번호 알림톡)가 있으면 카톡으로, 없거나 카톡이 안 되면 문자로 보냅니다.
 // =====================================================================
 import { solapiSend, normPhone, maskPhone, json, PRODUCTION_HOSTS } from './alimtalk.js';
+import { adminPhones } from './notify.js';
 
 const isPreview = request => !PRODUCTION_HOSTS.includes(new URL(request.url).hostname);
 
@@ -81,6 +83,16 @@ export async function handleMfa(request, env, action) {
     return json({ ok: true });
   }
 
+  if (action === 'reset-request') {
+    const r = await rpc(env, 'mfa_w_reset_request', { ...base, p_place: where.place });
+    if (!r.ok) return fail(r);
+    if (!r.already) {
+      const text = `[밤낮딜리버리] 2차 인증 초기화 요청\n· 업체: ${r.company || '-'} (${r.name || '-'})\n· 등록 번호: ${r.phone || '-'}\n· 시간: ${kstNow()}\n· 위치: ${where.place || '알 수 없음'}\n5번 틀려 잠겼어요. 꼭 등록 번호로 전화해 본인인지 확인한 뒤 [셀러 관리]에서 [2차 인증 초기화]를 눌러 주세요.`;
+      for (const p of adminPhones(env)) await sendText(env, p, text);
+    }
+    return json({ ok: true, already: !!r.already });
+  }
+
   if (action === 'spare-change') {
     const spare = String(body.spare || '').replace(/\D/g, '');
     if (spare.length !== 6) return json({ error: '예비번호 6자리를 넣어 주세요.', code: 'format' }, 400);
@@ -107,6 +119,7 @@ const MESSAGES = {
   no_setup: '아직 2차 인증을 설정하지 않은 계정이에요.',
   no_spare: '예비번호가 설정되지 않은 계정이에요. 카톡 인증번호로 들어가 주세요.',
   need_verify: '먼저 2차 인증을 마친 뒤에 바꿀 수 있어요.',
+  not_locked: '잠긴 상태에서만 관리자에게 초기화를 요청할 수 있어요.',
   need_reauth: '바꾸기 전에 본인 확인(지금 휴대폰 인증번호 또는 지금 예비번호)을 먼저 해 주세요. (확인 후 10분 안에 바꿔야 해요)',
 };
 function fail(r) {
