@@ -101,7 +101,7 @@
                             <th class="p-2">도매업체명</th><th class="p-2">도매상품명</th><th class="p-2">컬러</th><th class="p-2">사이즈</th>
                             <th class="p-2">쇼핑몰상품명</th>
                             <th class="p-2 text-center">상품화</th><th class="p-2 text-center">미상품화</th><th class="p-2 text-center">불량</th>
-                            <th class="p-2">위치</th><th class="p-2 min-w-[180px]">메모 <span class="admin-only hidden font-normal text-amber-300">(셀러도 봄)</span></th><th class="p-2 text-center">관리</th>
+                            <th class="p-2">위치</th><th class="p-2 whitespace-nowrap" title="수량·위치가 마지막으로 바뀐 날짜와 시간">최근 수정</th><th class="p-2 min-w-[180px]">메모 <span class="admin-only hidden font-normal text-amber-300">(셀러도 봄)</span></th><th class="p-2 text-center">관리</th>
                         </tr>
                     </thead>
                     <tbody id="list" class="divide-y divide-slate-100"></tbody>
@@ -236,6 +236,19 @@
         const d = new Date(iso);
         return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     }
+    // 재고표 '최근 수정' 칸: 수량(또는 위치)이 마지막으로 바뀐 때. 오늘이면 초록색으로 표시
+    function fmtDateTime(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        const p2 = n => String(n).padStart(2, '0');
+        return `${String(d.getFullYear()).slice(2)}.${p2(d.getMonth() + 1)}.${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    }
+    function updatedCell(iso) {
+        if (!iso) return '<span class="text-slate-300">-</span>';
+        const [day, time] = fmtDateTime(iso).split(' ');
+        const isToday = new Date(iso).toDateString() === new Date().toDateString();
+        return `<span class="text-[11px] ${isToday ? 'text-emerald-700 font-bold' : 'text-slate-500'}">${isToday ? '오늘' : day} ${time}</span>`;
+    }
     function namesText(list) { return (list || []).map(n => (n.platform ? `${n.platform}: ` : '') + n.name).join(' / '); }
     function showModal(id) { document.getElementById(id).classList.add('open'); }
     function closeModal(id) { document.getElementById(id).classList.remove('open'); }
@@ -263,7 +276,7 @@
     }
     const qtyOf = id => {
         const r = inv.get(id);
-        return { a: r ? r.qty_a : 0, b: r ? r.qty_b : 0, defect: r ? r.qty_defect : 0, location: r ? r.location : '', memo: r ? r.memo : '', note: r ? (r.seller_note || '') : '' };
+        return { a: r ? r.qty_a : 0, b: r ? r.qty_b : 0, defect: r ? r.qty_defect : 0, location: r ? r.location : '', memo: r ? r.memo : '', note: r ? (r.seller_note || '') : '', at: r ? r.updated_at : null };
     };
 
     // -----------------------------------------------------------------
@@ -467,7 +480,7 @@
         renderStats();
         document.getElementById('summary').textContent = `${fmt(list.length)}개 표시`;
         const tbody = document.getElementById('list');
-        const cols = isAdmin ? 14 : 12;
+        const cols = isAdmin ? 15 : 13;
         if (!list.length) {
             tbody.innerHTML = `<tr><td colspan="${cols}" class="p-8 text-center text-slate-400">${inv.size ? '조건에 맞는 재고가 없습니다.' : '아직 재고가 없습니다.' + (isAdmin ? ' [최종재고 양식 받기]로 받은 엑셀을 채워 [최종재고 엑셀 올리기]로 시작하세요.' : '')}</td></tr>`;
             renderSaveBar();
@@ -494,6 +507,7 @@
                 <td class="p-2 whitespace-nowrap" data-label="위치">${isAdmin
                     ? `<input value="${esc(v.location)}" onchange="setLocation(${p.id}, this.value)" class="w-20 px-2 py-1 border rounded ${pd && pd.location !== q.location ? 'bg-amber-100 border-amber-400' : ''}">`
                     : esc(q.location)}</td>
+                <td class="p-2 whitespace-nowrap" data-label="최근 수정">${updatedCell(q.at)}</td>
                 <td class="p-2" data-label="메모">${noteCell(p, q)}</td>
                 <td class="p-2 text-center whitespace-nowrap">
                     ${isAdmin && q.b > 0 && !pd ? `<button onclick="labelDone(${p.id})" class="px-2 py-1 text-[11px] text-emerald-700 hover:bg-emerald-50 rounded font-bold">라벨완료</button>` : ''}
@@ -916,10 +930,10 @@
     function downloadList() {
         const list = filtered();
         if (!list.length) { alert('다운로드할 재고가 없습니다.'); return; }
-        const header = ['거래처명', '상품코드', '도매업체명', '도매상품명', '컬러', '사이즈', '쇼핑몰상품명', '상품화', '미상품화', '불량', '합계', '재고위치', '메모'];
+        const header = ['거래처명', '상품코드', '도매업체명', '도매상품명', '컬러', '사이즈', '쇼핑몰상품명', '상품화', '미상품화', '불량', '합계', '재고위치', '최근 수정', '메모'];
         const rows = list.map(p => {
             const q = qtyOf(p.id);
-            return [p.company, p.code, p.wholesale_company, p.wholesale_product, p.color, p.size, namesText(p.mall_names), q.a, q.b, q.defect, q.a + q.b + q.defect, q.location, q.note];
+            return [p.company, p.code, p.wholesale_company, p.wholesale_product, p.color, p.size, namesText(p.mall_names), q.a, q.b, q.defect, q.a + q.b + q.defect, q.location, fmtDateTime(q.at), q.note];
         });
         const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
         ws['!cols'] = header.map(h => ({ wch: ['쇼핑몰상품명', '도매상품명'].includes(h) ? 26 : 11 }));
