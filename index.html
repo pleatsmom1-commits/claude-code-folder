@@ -3563,6 +3563,7 @@
             const btn = document.getElementById('btn-login');
             btn.disabled = true;
             pendingLoginMode = loginMode;
+            window.BamnatPopups?.resetShown();   // 새로 로그인하면 [닫기]만 눌렀던 팝업은 다시 보여줌
             const { error } = await supabaseClient.auth.signInWithPassword({ email, password: pw });
             btn.disabled = false;
 
@@ -4076,6 +4077,7 @@
             if (viewAsMode) { exitViewAs(); return; }   // 보기 중에 로그아웃하면 관리자 로그인까지 풀리므로 돌아가기만
             closeLeftoverModal();
             try { sessionStorage.removeItem('bamnat.adminTab'); } catch (e) {}
+            window.BamnatPopups?.resetShown();
             if (supabaseClient) await supabaseClient.auth.signOut();
             showLoginScreen();
         }

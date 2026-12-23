@@ -340,6 +340,22 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   ok(await E.page.locator('#login-popup [data-popup]').count() === 1, '하나 닫아도 다른 팝업은 그대로');
   await E.page.click('#login-popup [data-x]');
   ok(await E.page.isHidden('#login-popup'), '마지막 팝업 위쪽 ✕ → 모두 닫힘');
+  // 로그아웃 → 다시 로그인하면 [닫기]만 눌렀던 팝업은 다시 뜸 (일주일 보지 않기 누른 것은 안 뜸)
+  await E.page.evaluate(() => logout());
+  await login(E.page, 'seller@x.com', 'password1');
+  await E.page.waitForSelector('#mfa-screen:not(.hidden) >> text=로그인 보안 설정', { timeout: 10000 });
+  await E.page.click('#mfa-skip');
+  await E.page.waitForSelector('#login-popup:not(.hidden)', { timeout: 6000 }).then(() => {}, () => {});
+  ok(await E.page.locator('#login-popup [data-popup]').count() === 2, '다시 로그인하면 [닫기]만 누른 팝업은 또 뜸');
+  await E.page.click('#login-popup [data-popup] >> text=일주일 보지 않기');
+  await E.page.click('#login-popup [data-x]');
+  await E.page.evaluate(() => logout());
+  await login(E.page, 'seller@x.com', 'password1');
+  await E.page.waitForSelector('#mfa-screen:not(.hidden) >> text=로그인 보안 설정', { timeout: 10000 });
+  await E.page.click('#mfa-skip');
+  await E.page.waitForSelector('#login-popup:not(.hidden)', { timeout: 6000 }).then(() => {}, () => {});
+  ok(await E.page.locator('#login-popup [data-popup]').count() === 1, '[일주일 보지 않기] 누른 팝업은 다시 안 뜸');
+  await E.page.click('#login-popup [data-x]');
   await E.page.reload();
   await E.page.waitForSelector('#seller-dashboard:not(.hidden)', { timeout: 10000 });
   await E.page.waitForTimeout(800);
