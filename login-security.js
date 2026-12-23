@@ -137,7 +137,10 @@
     const lockText = until => `5번 틀려서 ${kst(until).slice(11)}까지 잠겼어요. 그 뒤에 다시 해 주세요.`;
     const footer = () => ctx.voluntary
         ? `<button type="button" onclick="BamnatMfa.close()" class="w-full text-xs text-slate-500 hover:underline">나중에 하기</button>`
-        : `<button type="button" onclick="BamnatMfa.logout()" class="w-full text-xs text-slate-500 hover:underline">다른 아이디로 로그인 (로그아웃)</button>`;
+        : (ctx.state?.state === 'setup' && ctx.state?.can_skip
+            ? `<button type="button" id="mfa-skip" onclick="BamnatMfa._skip()" class="w-full py-2 border rounded-lg text-sm font-bold text-slate-600 hover:bg-slate-50">다음에 할게요</button>
+               <p class="text-[11px] text-slate-400 text-center -mt-1">${esc(kst(ctx.state.skip_until).slice(5, 10).replace('-', '월 '))}일까지만 미룰 수 있어요. 그 뒤에는 꼭 설정해야 들어올 수 있어요.</p>`
+            : '') + `<button type="button" onclick="BamnatMfa.logout()" class="w-full text-xs text-slate-500 hover:underline">다른 아이디로 로그인 (로그아웃)</button>`;
     const rememberBox = `<label class="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 rounded-lg px-3 py-2 cursor-pointer">
             <input type="checkbox" id="mfa-remember" checked class="w-4 h-4 accent-indigo-600"> 이 기기 기억하기 (정기 확인 전까지 비밀번호만)</label>
         <p class="text-[11px] text-slate-400 -mt-2 px-1">PC방·남의 컴퓨터처럼 여러 사람이 쓰는 기기면 체크를 꺼 주세요.</p>`;
@@ -300,11 +303,23 @@
         }
         lastState = res.data;
         if (res.data.state === 'ok' || res.data.state === 'optional') return true;
+        if (res.data.state === 'setup' && res.data.can_skip && skipped(user.id)) return true;   // 이 창에서 [다음에 할게요] 누름
         if (typeof hideAuthLoading === 'function') hideAuthLoading(false);
         $('auth-screen')?.classList.add('hidden');
         ctx = { uid: user.id, phone: profile.phone || res.data.phone || '', state: res.data, onDone: onPass, voluntary: false };
         if (res.data.state === 'setup') showSetup(); else showCode();
         return false;
+    }
+
+    // [다음에 할게요]: 미루기 가능한 날까지, 이 브라우저 창에서는 다시 묻지 않음
+    const skipped = uid => { try { return sessionStorage.getItem('bamnat.mfaSkip.' + uid) === '1'; } catch (e) { return false; } };
+    function skip() {
+        if (!ctx) return;
+        try { sessionStorage.setItem('bamnat.mfaSkip.' + ctx.uid, '1'); } catch (e) {}
+        const done = ctx.onDone;
+        closeCard();
+        ctx = null;
+        if (done) done();
     }
 
     // 스스로 설정 (팝업 공지 버튼, 내 정보)
@@ -454,7 +469,7 @@
         gate, openSetup, renderMyPage, loadAdminMap, adminButton, adminReset, deviceToken,
         close: () => { closeCard(); ctx = null; }, logout,
         get state() { return lastState; },
-        _send: send, _verify: verify, _spare: spare, _spareScreen: showSpare, _codeScreen: showCode,
+        _skip: skip, _send: send, _verify: verify, _spare: spare, _spareScreen: showSpare, _codeScreen: showCode,
         _toggle: id => $(id)?.classList.toggle('hidden'), _changePhone: changePhone, _changeSpare: changeSpare,
         _forget: forget, _forgetOthers: forgetOthers, _spareWeak: spareWeak,
     };
@@ -467,7 +482,7 @@
     const safeUrl = u => /^(https?:\/\/|\/)/.test(String(u || '')) ? String(u) : '';
 
     // ---- 셀러: 로그인하면 팝업 ----
-    let queue = [], qi = 0;
+    let queue = [];
     async function showForSeller() {
         if (!sb() || (typeof viewAsMode !== 'undefined' && viewAsMode)) return;
         const { data, error } = await sb().rpc('login_popups_for_me');
@@ -476,29 +491,30 @@
         queue = data.filter(p => {
             let hidden = null, shown = null;
             try { hidden = localStorage.getItem('bamnat.popupHide.' + p.id); shown = sessionStorage.getItem('bamnat.popupShown.' + p.id); } catch (e) {}
+            if (p.btn_url === '#mfa-setup' && window.BamnatMfa?.state?.setup) return false;   // 이미 2차 인증 설정한 아이디에는 설정 안내 팝업 안 띄움
             if (p.must_confirm) return true;              // 꼭 읽어야 하는 공지는 확인할 때까지
             return !(hidden && hidden >= today) && !shown;   // 오늘 하루·일주일 안 보기(그날까지) / 이 창에서 이미 봄
         });
-        qi = 0;
         if (queue.length) renderPopup();
     }
-    function popupHtml(p, i, n, preview) {
-        const btn = p.btn_label && (p.btn_url === '#mfa-setup' || safeUrl(p.btn_url))
-            ? `<button type="button" onclick="BamnatPopups._go()" class="w-full py-2 text-center border-2 border-indigo-200 rounded-lg text-sm font-bold text-indigo-600 hover:bg-indigo-50">${esc(p.btn_label)}</button>` : '';
-        const next = i < n - 1;
+    // 팝업은 한 장씩 넘기지 않고, 여러 장을 나란히 따로 띄웁니다 (휴대폰은 위아래로)
+    function popupHtml(p, i, preview) {
+        const mfaPop = p.btn_url === '#mfa-setup';
+        const btn = p.btn_label && (mfaPop || safeUrl(p.btn_url))
+            ? `<button type="button" onclick="BamnatPopups._go(${i})" class="w-full py-2 text-center border-2 border-indigo-200 rounded-lg text-sm font-bold text-indigo-600 hover:bg-indigo-50">${esc(p.btn_label)}</button>` : '';
         const right = p.must_confirm
-            ? `<button type="button" onclick="BamnatPopups._close(true)" class="flex-1 py-3 font-bold text-indigo-700 hover:bg-indigo-50">확인했어요${next ? ' ›' : ''}</button>`
-            : `<button type="button" onclick="BamnatPopups._close(false)" class="flex-1 py-3 font-bold hover:bg-slate-50">${next ? '다음 공지 ›' : '닫기'}</button>`;
-        return `<div class="bg-white rounded-2xl shadow-2xl w-full max-w-[420px] overflow-hidden my-8">
-            <div class="bg-indigo-600 text-white px-5 py-3 flex justify-between text-sm"><b>📢 밤낮딜리버리 공지${preview ? ' (미리보기)' : ''}</b><span>${i + 1} / ${n}</span></div>
-            <div class="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
+            ? `<button type="button" onclick="BamnatPopups._close(${i}, true)" class="flex-1 py-3 font-bold text-indigo-700 hover:bg-indigo-50">확인했어요</button>`
+            : `<button type="button" onclick="BamnatPopups._close(${i}, false)" class="flex-1 py-3 px-1 font-bold hover:bg-slate-50">${mfaPop ? '다음에 할게요' : '닫기'}</button>`;
+        return `<div data-popup="${i}" class="bg-white rounded-2xl shadow-2xl w-full max-w-[400px] overflow-hidden flex flex-col shrink-0">
+            <div class="bg-indigo-600 text-white px-5 py-3 text-sm"><b>📢 밤낮딜리버리 공지${preview ? ' (미리보기)' : ''}</b></div>
+            <div class="p-5 space-y-3 max-h-[70vh] overflow-y-auto">
                 <h3 class="font-black text-lg leading-snug">${esc(p.title)}</h3>
                 ${p.image_url && safeUrl(p.image_url) ? `<img src="${esc(p.image_url)}" alt="" class="w-full rounded-lg border">` : ''}
                 <div class="text-sm leading-relaxed text-slate-700 break-keep">${fmt(p.body)}</div>
                 ${btn}</div>
-            <div class="flex border-t text-sm">
-                ${p.allow_hide_today && !p.must_confirm ? `<button type="button" onclick="BamnatPopups._hideDays(1)" class="flex-1 py-3 px-1 text-slate-500 border-r hover:bg-slate-50">오늘 하루 보지 않기</button>` : ''}
-                ${p.allow_hide_week && !p.must_confirm ? `<button type="button" onclick="BamnatPopups._hideDays(7)" class="flex-1 py-3 px-1 text-slate-500 border-r hover:bg-slate-50">일주일 보지 않기</button>` : ''}
+            <div class="flex border-t text-sm mt-auto">
+                ${p.allow_hide_today && !p.must_confirm ? `<button type="button" onclick="BamnatPopups._hideDays(${i}, 1)" class="flex-1 py-3 px-1 text-slate-500 border-r hover:bg-slate-50">오늘 하루 보지 않기</button>` : ''}
+                ${p.allow_hide_week && !p.must_confirm ? `<button type="button" onclick="BamnatPopups._hideDays(${i}, 7)" class="flex-1 py-3 px-1 text-slate-500 border-r hover:bg-slate-50">일주일 보지 않기</button>` : ''}
                 ${right}</div></div>`;
     }
     function popupRoot() {
@@ -506,44 +522,47 @@
         if (!root) {
             root = document.createElement('div');
             root.id = 'login-popup';
-            root.className = 'hidden fixed inset-0 z-[55] bg-slate-900/50 flex items-start sm:items-center justify-center p-4 overflow-y-auto';
+            root.className = 'hidden fixed inset-0 z-[55] bg-slate-900/50 overflow-y-auto';
             document.body.appendChild(root);
         }
         return root;
     }
     let previewMode = false;
+    const hideRoot = () => { const root = popupRoot(); root.classList.add('hidden'); root.innerHTML = ''; previewMode = false; };
     function renderPopup() {
-        const p = queue[qi];
         const root = popupRoot();
-        if (!p) { root.classList.add('hidden'); root.classList.remove('flex'); root.innerHTML = ''; previewMode = false; return; }
-        root.innerHTML = popupHtml(p, qi, queue.length, previewMode);
+        if (!queue.length) { hideRoot(); return; }
+        root.innerHTML = `<div class="min-h-full flex flex-col md:flex-row md:flex-wrap items-center md:items-start justify-center gap-4 p-4 md:py-10">
+            ${queue.map((p, i) => popupHtml(p, i, previewMode)).join('')}</div>`;
         root.classList.remove('hidden');
-        root.classList.add('flex');
         if (!previewMode) {
-            try { sessionStorage.setItem('bamnat.popupShown.' + p.id, '1'); } catch (e) {}
-            sb().rpc('login_popup_seen', { p_id: p.id, p_confirm: false }).then(() => {}, () => {});
+            queue.forEach(p => {
+                try { sessionStorage.setItem('bamnat.popupShown.' + p.id, '1'); } catch (e) {}
+                sb().rpc('login_popup_seen', { p_id: p.id, p_confirm: false }).then(() => {}, () => {});
+            });
         }
     }
-    function closePopup(confirmed) {
-        const p = queue[qi];
-        if (p && confirmed && !previewMode) sb().rpc('login_popup_seen', { p_id: p.id, p_confirm: true }).then(() => {}, () => {});
-        qi++;
-        renderPopup();
+    function closePopup(i, confirmed) {
+        const p = queue[i];
+        if (!p) return;
+        if (confirmed && !previewMode) sb().rpc('login_popup_seen', { p_id: p.id, p_confirm: true }).then(() => {}, () => {});
+        p._closed = true;
+        popupRoot().querySelector(`[data-popup="${i}"]`)?.remove();
+        if (queue.every(x => x._closed)) { queue = []; hideRoot(); }
     }
     // days=1: 오늘까지, days=7: 오늘 포함 7일 동안 안 보기 (이 기기에서)
-    function hideDays(days) {
-        const p = queue[qi];
+    function hideDays(i, days) {
+        const p = queue[i];
         if (p && !previewMode) { try { localStorage.setItem('bamnat.popupHide.' + p.id, kstDayPlus(days - 1)); } catch (e) {} }
-        closePopup(false);
+        closePopup(i, false);
     }
-    function go() {
-        const p = queue[qi];
+    function go(i) {
+        const p = queue[i];
         if (!p) return;
         if (p.btn_url === '#mfa-setup') {
             if (previewMode) { alert('미리보기: 셀러 화면에서는 [로그인 보안 설정] 창이 열려요.'); return; }
-            const root = popupRoot(); root.classList.add('hidden'); root.classList.remove('flex');
+            queue = []; hideRoot();   // 설정 창을 열면 팝업은 모두 닫음
             openSetup().then(() => {});
-            qi = queue.length;   // 설정 창을 연 뒤에는 남은 팝업을 다시 띄우지 않음
             return;
         }
         const u = safeUrl(p.btn_url);
@@ -562,7 +581,7 @@
         const [a, b, c] = await Promise.all([
             sb().from('login_popups').select('*').order('enabled', { ascending: false }).order('sort_order').order('id', { ascending: false }),
             sb().from('login_popup_views').select('popup_id,company,seen_at,confirmed_at'),
-            sb().from('mfa_config').select('required_from, device_days').eq('id', 1).maybeSingle(),
+            sb().from('mfa_config').select('required_from, device_days, skip_until').eq('id', 1).maybeSingle(),
         ]);
         if (a.error) {
             panel.innerHTML = `<div class="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-900">DB 설정(supabase/login_security.sql)을 먼저 실행해 주세요.<div class="text-[11px] text-slate-500 mt-1">${esc(a.error.message)}</div></div>`;
@@ -613,6 +632,11 @@
                     <button type="button" onclick="document.getElementById('mfa-required-from').value='';BamnatPopups._saveRequired()" class="px-3 py-1 bg-slate-100 rounded text-xs font-bold">비우기</button></div>
                 <p class="text-[11px] text-slate-500 mt-1">${req ? `<b class="text-rose-600">${esc(kst(req))}</b>부터 아직 설정 안 한 셀러·직원도 로그인할 때 [로그인 보안 설정] 창이 떠요.` : '비어 있으면 <b>직접 설정한 계정만</b> 2차 인증을 써요. 먼저 팝업 공지의 [지금 바로 설정하기] 버튼으로 안내하고, 날짜를 정해 주세요.'}
                     셀러가 휴대폰도 예비번호도 없어 못 들어오면 [셀러 관리]의 [🔐 2차 인증 초기화]를 눌러 주세요 (전화로 본인 확인 먼저).</p>
+                <div class="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-violet-100"><b class="text-violet-900">⏳ [다음에 할게요] 가능한 마지막 날</b>
+                    <input type="datetime-local" id="mfa-skip-until" value="${esc(dtLocal(cfg?.skip_until))}" class="px-2 py-1 border rounded text-xs">
+                    <button type="button" onclick="BamnatPopups._saveSkip()" class="px-3 py-1 bg-violet-600 text-white rounded text-xs font-bold">저장</button>
+                    <button type="button" onclick="document.getElementById('mfa-skip-until').value='';BamnatPopups._saveSkip()" class="px-3 py-1 bg-slate-100 rounded text-xs font-bold">비우기</button>
+                    <span class="text-[11px] text-slate-500">${cfg?.skip_until && new Date(cfg.skip_until) > new Date() ? `<b class="text-violet-700">${esc(kst(cfg.skip_until))}</b>까지는 아직 설정 안 한 아이디도 [다음에 할게요]로 미룰 수 있어요.` : '비어 있거나 지난 날이면 미루기 없이 꼭 설정해야 들어와요.'}</span></div>
                 <div class="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-violet-100"><b class="text-violet-900">🔁 기억된 기기도 다시 확인</b>
                     <select id="mfa-device-days" onchange="BamnatPopups._saveDays()" class="px-2 py-1 border rounded text-xs">
                         ${[[7, '일주일에 한 번'], [14, '2주일에 한 번'], [0, '다시 묻지 않음']].map(([d, t]) => `<option value="${d}" ${Number(cfg?.device_days ?? 14) === d ? 'selected' : ''}>${t}</option>`).join('')}</select>
@@ -732,7 +756,6 @@
         if (!p.title) { alert('제목을 먼저 적어 주세요.'); return; }
         previewMode = true;
         queue = [p];
-        qi = 0;
         renderPopup();
     }
 
@@ -765,6 +788,12 @@
         if (error) { alert('저장하지 못했어요.\n' + error.message); return; }
         openAdminTab();
     }
+    async function saveSkip() {
+        const v = $('mfa-skip-until').value;
+        const { error } = await sb().rpc('mfa_admin_set_skip', { p_until: fromLocal(v) });
+        if (error) { alert('저장하지 못했어요.\n' + error.message); return; }
+        openAdminTab();
+    }
     async function saveDays() {
         const d = Number($('mfa-device-days').value);
         const { error } = await sb().rpc('mfa_admin_set_days', { p_days: d });
@@ -781,7 +810,7 @@
 
     window.BamnatPopups = {
         showForSeller, openAdminTab,
-        _close: closePopup, _hideDays: hideDays, _saveDays: saveDays, _go: go,
+        _close: closePopup, _hideDays: hideDays, _saveDays: saveDays, _saveSkip: saveSkip, _go: go,
         _edit: id => { editing = id ? popups.find(x => x.id === id) || null : null; const f = $('popup-form'); if (f) f.innerHTML = formHtml(); if (id) f?.scrollIntoView({ behavior: 'smooth', block: 'start' }); renderAdminListHighlight(); },
         _save: save, _upload: uploadImage, _noImage: () => { $('pf-image').value = ''; $('pf-image-preview').innerHTML = ''; $('pf-image-file').value = ''; },
         _btnKind: () => { const k = $('pf-btn-kind').value; $('pf-btn-label').classList.toggle('hidden', k === 'none'); $('pf-btn-url').classList.toggle('hidden', k !== 'link'); },

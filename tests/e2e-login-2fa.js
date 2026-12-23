@@ -305,6 +305,31 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await N.goto(SITE + '/notice/');
   await N.waitForSelector('text=로그인 2차 인증이 시작돼요', { timeout: 6000 }).then(() => ok(true, '공지사항에도 올라감'), () => ok(false, '공지사항에도 올라감'));
 
+  // 7) 모든 아이디 필수 + [다음에 할게요] 기간, 팝업 두 개 나란히
+  pg(`update mfa_config set required_from = now() - interval '1 minute', skip_until = now() + interval '1 day'`);
+  const E = await newPage(browser, SEOUL, WIN);
+  await login(E.page, 'seller@x.com', 'password1');
+  await E.page.waitForSelector('#mfa-screen:not(.hidden) >> text=로그인 보안 설정', { timeout: 10000 });
+  ok(await E.page.isVisible('#mfa-skip'), '미루기 기간: 설정 창에 [다음에 할게요]');
+  await E.page.click('#mfa-skip');
+  await E.page.waitForSelector('#seller-dashboard:not(.hidden)', { timeout: 10000 });
+  await E.page.waitForSelector('#login-popup:not(.hidden)', { timeout: 5000 });
+  ok(await E.page.locator('#login-popup [data-popup]').count() === 2, '팝업 두 개가 따로 동시에 뜸');
+  ok(!(await E.page.isVisible('#login-popup >> text=다음 공지')), '[다음 공지] 버튼 없음');
+  ok(await E.page.isVisible('#login-popup [data-popup] >> text=다음에 할게요'), '2차 인증 안내 팝업은 [다음에 할게요]로 닫기');
+  await E.page.screenshot({ path: path.join(OUT, 'mfa-7-two-popups.png') });
+  await E.page.click('#login-popup >> text=다음에 할게요');
+  ok(await E.page.locator('#login-popup [data-popup]').count() === 1, '하나 닫아도 다른 팝업은 그대로');
+  await E.page.reload();
+  await E.page.waitForSelector('#seller-dashboard:not(.hidden)', { timeout: 10000 });
+  await E.page.waitForTimeout(800);
+  ok(await E.page.isHidden('#mfa-screen'), '같은 창 새로고침은 다시 안 물어봄');
+  pg(`update mfa_config set skip_until = now() - interval '1 minute'`);
+  const F = await newPage(browser, SEOUL, WIN);
+  await login(F.page, 'seller@x.com', 'password1');
+  await F.page.waitForSelector('#mfa-screen:not(.hidden) >> text=로그인 보안 설정', { timeout: 10000 });
+  ok(!(await F.page.isVisible('#mfa-skip')), '미루기 기간 끝나면 [다음에 할게요] 없음');
+
   ok(consoleErrors.length === 0, '화면 오류 없음 ' + consoleErrors.join(' | '));
   await browser.close();
   console.log(fails ? `${fails}개 실패` : '모두 통과');

@@ -25,7 +25,7 @@
             });
             if (!res.ok) return;
             const st = await res.json();
-            if (st && (st.state === 'code' || st.state === 'setup')) {
+            if (st && (st.state === 'code' || (st.state === 'setup' && !st.can_skip))) {
                 alert('처음 쓰는 기기예요. 첫 화면에서 휴대폰 인증번호를 넣은 뒤에 이용해 주세요.');
                 location.replace('/');
             }
