@@ -85,7 +85,7 @@ function rpcMove(b) {
   const r = invRow(p);
   const a = r.qty_a + b.p_da, bb = r.qty_b + b.p_db, d = r.qty_defect + b.p_dd;
   if (a < 0 || bb < 0 || d < 0) return [400, { code: '23514', message: `재고가 모자랍니다. (${p.code})` }];
-  Object.assign(r, { qty_a: a, qty_b: bb, qty_defect: d });
+  Object.assign(r, { qty_a: a, qty_b: bb, qty_defect: d, updated_at: now() });
   if (b.p_location != null) r.location = b.p_location;
   if (b.p_da || b.p_db || b.p_dd) logMove(p, b.p_kind, b.p_da, b.p_db, b.p_dd, r, b.p_reason || '');
   return [200, r];
@@ -101,14 +101,14 @@ function rpcImport(b) {
     if (!old && !it.a && !it.b && !it.defect) continue;
     const r = invRow(p);
     const da = it.a - r.qty_a, db = it.b - r.qty_b, dd = it.defect - r.qty_defect;
-    Object.assign(r, { qty_a: it.a, qty_b: it.b, qty_defect: it.defect, location: it.location || '', memo: it.memo || '' });
+    Object.assign(r, { qty_a: it.a, qty_b: it.b, qty_defect: it.defect, location: it.location || '', memo: it.memo || '', updated_at: now() });
     logMove(p, '최종재고', da, db, dd, r, b.p_reason);
     count++;
   }
   tables.inventory.filter(r => norm(r.company) === norm(b.p_company) && !seen.includes(r.product_id) && (r.qty_a || r.qty_b || r.qty_defect)).forEach(r => {
     const p = tables.products.find(x => x.id === r.product_id);
     const da = -r.qty_a, db = -r.qty_b, dd = -r.qty_defect;
-    Object.assign(r, { qty_a: 0, qty_b: 0, qty_defect: 0 });
+    Object.assign(r, { qty_a: 0, qty_b: 0, qty_defect: 0, updated_at: now() });
     logMove(p, '최종재고', da, db, dd, r, b.p_reason + ' (파일에 없음)');
   });
   return [200, count];
@@ -395,6 +395,16 @@ fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   await page.reload(); await page.waitForTimeout(1500);
   check('admin note stays after reload', (await row('꽃니트').locator('textarea.note-input').inputValue()) === '검정 F 2개 올이 조금 풀림, 출고 전 확인');
   noteRow.memo = '내부메모-비공개';
+  // 최근 수정 날짜·시간 칸
+  const heads = await page.locator('#inv-table thead th').allTextContents();
+  check('admin: 최근 수정 column after 위치', heads.indexOf('최근 수정') === heads.indexOf('위치') + 1, heads.join('|'));
+  const updText = (await row('꽃니트').locator('td[data-label="최근 수정"]').textContent()).trim();
+  check('admin: 꽃니트 shows 오늘 + time', /^오늘 \d{2}:\d{2}$/.test(updText), updText);
+  const oldRow = tables.inventory.find(r => r.product_id === noteRow.product_id);
+  oldRow.updated_at = '2026-11-02T05:07:00Z'; await page.reload(); await page.waitForTimeout(1500);
+  const oldText = (await row('꽃니트').locator('td[data-label="최근 수정"]').textContent()).trim();
+  check('admin: old date shown as 26.11.02 + time', /^26\.11\.02 \d{2}:07$/.test(oldText), oldText);
+  oldRow.updated_at = now(); await page.reload(); await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(__dirname, 'out', 'shot-inventory-admin-note.png') });
   await page.goto(INDEX); await page.waitForTimeout(800);
   await page.evaluate(() => logout()); await page.waitForTimeout(800);
