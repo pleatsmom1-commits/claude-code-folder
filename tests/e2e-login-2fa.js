@@ -269,6 +269,8 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await A.page.waitForSelector('#seller-dashboard:not(.hidden)', { timeout: 10000 });
   await A.page.waitForTimeout(800);
   ok(await A.page.isHidden('#mfa-screen'), '정기 확인 뒤에는 다시 안 물어봄');
+  await A.page.evaluate(() => { document.getElementById('login-popup')?.classList.add('hidden'); openMyPage(); });
+  await A.page.waitForSelector('#mypage-security >> text=번호 바꾸기');
 
   // 5) 관리자: 팝업 공지 탭, 2차 인증 초기화
   const D = await newPage(browser, SEOUL, WIN);
@@ -299,6 +301,20 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
   await new Promise(r => setTimeout(r, 1500));
   ok(pg(`select count(*) from mfa_users where user_id='${ids.seller}'`) === '0' && pg(`select count(*) from mfa_devices where user_id='${ids.seller}'`) === '0', '관리자 초기화 → 셀러 2차 인증 지워짐');
   ok(pg(`select count(*) from admin_activity where table_name='mfa_users'`) !== '0', '초기화 작업 기록 남음');
+
+  // 5-2) [내 정보] 칸이 화면에 남아 있는 채로 설정 창을 열어도 인증번호 입력 칸이 보여야 함
+  ok(await A.page.locator('#mypage-security #mfa-code-area').count() === 1, '(준비) 내 정보에 번호 바꾸기 칸이 남아 있음');
+  await A.page.evaluate(() => BamnatMfa.openSetup());
+  await A.page.waitForSelector('#mfa-screen:not(.hidden) >> text=로그인 보안 설정');
+  await A.page.click('#mfa-screen #mfa-send');
+  await A.page.waitForSelector('#mfa-screen #mfa-code-area:not(.hidden)', { timeout: 5000 })
+    .then(() => ok(true, '설정 창에서 번호 받기 → 인증번호 입력 칸 보임'), () => ok(false, '설정 창에서 번호 받기 → 인증번호 입력 칸 보임'));
+  await A.page.fill('#mfa-screen #mfa-code', lastCode());
+  await A.page.fill('#mfa-screen #mfa-spare1', '739104'); await A.page.fill('#mfa-screen #mfa-spare2', '739104');
+  await A.page.click('#mfa-screen #mfa-ok');
+  await A.page.waitForSelector('#mfa-screen', { state: 'hidden' });
+  ok(pg(`select count(*) from mfa_users where user_id='${ids.seller}' and setup_at is not null`) === '1', '다시 설정 완료');
+  pg(`delete from mfa_users where user_id='${ids.seller}'; delete from mfa_devices where user_id='${ids.seller}'; delete from mfa_sessions where user_id='${ids.seller}';`);
 
   // 6) 공지사항 페이지에 DB 공지
   const N = await D.context.newPage();

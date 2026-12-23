@@ -12,6 +12,11 @@
     const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const sb = () => (typeof supabaseClient !== 'undefined' ? supabaseClient : null);
     const $ = id => document.getElementById(id);
+    // 인증 창(mfa-screen)이 떠 있으면 그 안에서 먼저 찾기 — [내 정보]에 같은 이름의 칸이 남아 있어도 헷갈리지 않게
+    const m = id => {
+        const scr = document.getElementById('mfa-screen');
+        return (scr && !scr.classList.contains('hidden') && scr.querySelector('#' + id)) || document.getElementById(id);
+    };
     const kst = iso => {
         if (!iso) return '';
         const d = new Date(new Date(iso).getTime() + 9 * 3600e3);
@@ -111,7 +116,7 @@
         if (root) { root.classList.add('hidden'); root.classList.remove('flex'); root.innerHTML = ''; }
     }
     function setMsg(text, ok) {
-        const el = $('mfa-msg');
+        const el = m('mfa-msg');
         if (!el) return;
         el.className = 'text-xs font-bold text-center ' + (ok ? 'text-emerald-700' : 'text-rose-600');
         el.textContent = text || '';
@@ -126,7 +131,7 @@
         clearInterval(timer);
         let left = 180;
         const tick = () => {
-            const el = $(id);
+            const el = m(id);
             if (!el) { clearInterval(timer); return; }
             el.textContent = left > 0 ? `남은 시간 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '시간이 지났어요. [번호 다시 받기]를 눌러 주세요.';
             if (left-- <= 0) clearInterval(timer);
@@ -230,36 +235,36 @@
         if (sending) return;
         const body = { purpose, label: deviceLabel() };
         if (purpose !== 'login') {
-            body.phone = ($(purpose === 'phone' ? 'mfa-newphone' : 'mfa-phone')?.value || '').trim();
+            body.phone = (m(purpose === 'phone' ? 'mfa-newphone' : 'mfa-phone')?.value || '').trim();
             if (!/^01\d{8,9}$/.test(body.phone.replace(/\D/g, ''))) { setMsg('휴대폰 번호(010으로 시작)를 다시 확인해 주세요.'); return; }
         }
         sending = true;
-        const btn = $('mfa-send');
+        const btn = m('mfa-send');
         busy(btn, true, true);
         const r = await api('send', body);
         busy(btn, false);
         sending = false;
         if (r.error) { setMsg(r.error); return; }
         if (btn) btn.textContent = '번호 다시 받기';
-        $('mfa-code-area')?.classList.remove('hidden');
+        m('mfa-code-area')?.classList.remove('hidden');
         startTimer('mfa-timer');
         setMsg(`${r.phone_masked}(으)로 인증번호를 보냈어요.`, true);
-        $('mfa-code')?.focus();
+        m('mfa-code')?.focus();
     }
 
     async function verify(purpose) {
-        const code = ($('mfa-code')?.value || '').replace(/\D/g, '');
-        const body = { purpose, code, remember: !!$('mfa-remember')?.checked, device: deviceToken(ctx.uid), label: deviceLabel() };
+        const code = (m('mfa-code')?.value || '').replace(/\D/g, '');
+        const body = { purpose, code, remember: !!m('mfa-remember')?.checked, device: deviceToken(ctx.uid), label: deviceLabel() };
         if (purpose === 'setup') {
-            const s1 = $('mfa-spare1').value.trim(), s2 = $('mfa-spare2').value.trim();
-            if ($('mfa-code-area').classList.contains('hidden')) { setMsg('먼저 [번호 받기]를 눌러 휴대폰 번호를 확인해 주세요.'); return; }
+            const s1 = m('mfa-spare1').value.trim(), s2 = m('mfa-spare2').value.trim();
+            if (m('mfa-code-area').classList.contains('hidden')) { setMsg('먼저 [번호 받기]를 눌러 휴대폰 번호를 확인해 주세요.'); return; }
             if (code.length !== 6) { setMsg('휴대폰으로 받은 인증번호 6자리를 넣어 주세요.'); return; }
-            const weak = spareWeak(s1, $('mfa-phone').value);
+            const weak = spareWeak(s1, m('mfa-phone').value);
             if (weak) { setMsg(weak); return; }
             if (s1 !== s2) { setMsg('예비번호 두 칸이 서로 달라요.'); return; }
             body.spare = s1;
         } else if (code.length !== 6) { setMsg('인증번호 6자리를 넣어 주세요.'); return; }
-        const btn = $('mfa-ok');
+        const btn = m('mfa-ok');
         busy(btn, true, true);
         const r = await api('verify', body);
         busy(btn, false);
@@ -268,11 +273,11 @@
     }
 
     async function spare() {
-        const v = ($('mfa-spare')?.value || '').replace(/\D/g, '');
+        const v = (m('mfa-spare')?.value || '').replace(/\D/g, '');
         if (v.length !== 6) { setMsg('예비번호 6자리를 넣어 주세요.'); return; }
-        const btn = $('mfa-ok');
+        const btn = m('mfa-ok');
         busy(btn, true, true);
-        const r = await api('spare', { spare: v, remember: !!$('mfa-remember')?.checked, device: deviceToken(ctx.uid), label: deviceLabel() });
+        const r = await api('spare', { spare: v, remember: !!m('mfa-remember')?.checked, device: deviceToken(ctx.uid), label: deviceLabel() });
         busy(btn, false);
         if (r.error) { setMsg(r.error); return; }
         done('');
@@ -404,7 +409,7 @@
     }
 
     async function changePhone() {
-        const code = ($('mfa-code')?.value || '').replace(/\D/g, '');
+        const code = (m('mfa-code')?.value || '').replace(/\D/g, '');
         if (code.length !== 6) { setMsg('새 번호로 받은 인증번호 6자리를 넣어 주세요.'); return; }
         const r = await api('verify', { purpose: 'phone', code });
         if (r.error) { setMsg(r.error); return; }
@@ -412,11 +417,11 @@
         renderMyPage();
     }
     async function changeSpare() {
-        const s1 = $('mfa-spare1').value.trim(), s2 = $('mfa-spare2').value.trim();
+        const s1 = m('mfa-spare1').value.trim(), s2 = m('mfa-spare2').value.trim();
         const weak = spareWeak(s1);
         if (weak) { setMsg(weak); return; }
         if (s1 !== s2) { setMsg('예비번호 두 칸이 서로 달라요.'); return; }
-        const btn = $('mfa-spare-ok');
+        const btn = m('mfa-spare-ok');
         busy(btn, true, true);
         const r = await api('spare-change', { spare: s1 });
         busy(btn, false);
@@ -793,20 +798,20 @@
         el.classList.toggle('hidden');
     }
     async function saveRequired() {
-        const v = $('mfa-required-from').value;
+        const v = m('mfa-required-from').value;
         if (v && !confirm(`${v.replace('T', ' ')}부터 아직 설정 안 한 모든 셀러·직원이 로그인할 때 [로그인 보안 설정] 창이 떠요.\n저장할까요?`)) return;
         const { error } = await sb().rpc('mfa_admin_set_required', { p_from: fromLocal(v) });
         if (error) { alert('저장하지 못했어요.\n' + error.message); return; }
         openAdminTab();
     }
     async function saveSkip() {
-        const v = $('mfa-skip-until').value;
+        const v = m('mfa-skip-until').value;
         const { error } = await sb().rpc('mfa_admin_set_skip', { p_until: fromLocal(v) });
         if (error) { alert('저장하지 못했어요.\n' + error.message); return; }
         openAdminTab();
     }
     async function saveDays() {
-        const d = Number($('mfa-device-days').value);
+        const d = Number(m('mfa-device-days').value);
         const { error } = await sb().rpc('mfa_admin_set_days', { p_days: d });
         if (error) { alert('저장하지 못했어요.\n' + error.message); openAdminTab(); return; }
         alert(d ? `저장했어요. 평소 쓰던 기기도 ${d}일마다 인증번호를 한 번 더 넣어요.` : '저장했어요. 기억된 기기는 다시 묻지 않아요.');
