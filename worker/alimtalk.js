@@ -57,9 +57,10 @@ export async function handleSettleSend(request, env) {
   if (onlyCompanies) rows = rows.filter(r => onlyCompanies.includes(r.company));
   if (!rows.length) return json({ error: '보낼 정산서가 없습니다. 먼저 [정산서 저장]을 해 주세요.' }, 400);
 
-  const cRes = await sb('/rest/v1/settle_contacts?select=company,phone');
+  // select=* : 추가 연락처(phone2) 칸이 아직 없어도(SQL 실행 전) 오류 없이 읽힘
+  const cRes = await sb('/rest/v1/settle_contacts?select=*');
   if (!cRes.ok) return json({ error: '거래처 연락처를 불러오지 못했습니다.' }, 502);
-  const phoneBy = new Map((await cRes.json()).map(c => [normName(c.company), c.phone]));
+  const phonesBy = contactPhoneMap(await cRes.json());
 
   // 시험 발송: 첫 번째 정산서 1건을 내 번호로만 보냄 (발송 기록은 남기지 않음)
   if (testPhone) {
@@ -71,20 +72,20 @@ export async function handleSettleSend(request, env) {
   const results = [];
   const queue = [];
   for (const row of rows) {
-    const phone = normPhone(phoneBy.get(normName(row.company)));
+    const phones = phonesBy.get(normName(row.company)) || [];
     if (isSentCurrent(row) && !resend) results.push({ company: row.company, status: 'skipped', message: '이미 발송됨' });
-    else if (!phone) results.push({ company: row.company, status: 'skipped', message: '연락처 없음' });
-    else queue.push({ row, phone });
+    else if (!phones.length) results.push({ company: row.company, status: 'skipped', message: '연락처 없음' });
+    else queue.push({ row, phones });
   }
 
-  // 솔라피에 5건씩 동시에 접수
+  // 솔라피에 5곳씩 동시에 접수 (추가 연락처가 있으면 그 번호들에도 같은 정산서를 보냄)
   for (let i = 0; i < queue.length; i += 5) {
     const batch = queue.slice(i, i + 5);
-    const sent = await Promise.all(batch.map(q => sendOne(env, q.phone, q.row)));
+    const sent = await Promise.all(batch.map(q => Promise.all(q.phones.map(p => sendOne(env, p, q.row)))));
     for (let j = 0; j < batch.length; j++) {
-      const { row, phone } = batch[j];
-      const r = sent[j];
-      results.push({ company: row.company, to: maskPhone(phone), ...r });
+      const { row, phones } = batch[j];
+      const r = mergeSendResults(phones, sent[j]);
+      results.push({ company: row.company, ...r });
       const patch = r.status === 'sent'
         ? { sent_at: new Date().toISOString(), send_status: '접수', send_error: null }
         : { send_status: '실패', send_error: r.message };
@@ -190,22 +191,22 @@ export async function handleSettleMessage(request, env) {
     return json({ test: true, results: [{ company, to: maskPhone(testPhone), ...r }] });
   }
 
-  const cRes = await sb('/rest/v1/settle_contacts?select=company,phone');
+  const cRes = await sb('/rest/v1/settle_contacts?select=*');
   if (!cRes.ok) return json({ error: '거래처 연락처를 불러오지 못했습니다.' }, 502);
-  const phoneBy = new Map((await cRes.json()).map(c => [normName(c.company), c.phone]));
+  const phonesBy = contactPhoneMap(await cRes.json());
 
   const results = [];
   const queue = [];
   for (const company of companies) {
-    const phone = normPhone(phoneBy.get(normName(company)));
-    if (!phone) results.push({ company, status: 'skipped', message: '연락처 없음' });
+    const phones = phonesBy.get(normName(company)) || [];
+    if (!phones.length) results.push({ company, status: 'skipped', message: '연락처 없음' });
     else if (includeLink && !tokenBy.get(company)) results.push({ company, status: 'skipped', message: '저장된 정산서 링크 없음' });
-    else queue.push({ company, phone });
+    else queue.push({ company, phones });
   }
   for (let i = 0; i < queue.length; i += 5) {
     const batch = queue.slice(i, i + 5);
-    const sent = await Promise.all(batch.map(q => solapiSend(env, { to: q.phone, from, text: buildText(q.company) })));
-    batch.forEach((q, j) => results.push({ company: q.company, to: maskPhone(q.phone), ...sent[j] }));
+    const sent = await Promise.all(batch.map(q => Promise.all(q.phones.map(p => solapiSend(env, { to: p, from, text: buildText(q.company) })))));
+    batch.forEach((q, j) => results.push({ company: q.company, ...mergeSendResults(q.phones, sent[j]) }));
   }
   return json({
     results,
@@ -287,6 +288,28 @@ function randomHex(bytes) {
   const a = new Uint8Array(bytes);
   crypto.getRandomValues(a);
   return [...a].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 정산 거래처 연락처 → { 상호: [대표 번호, 추가 번호들…] } (같은 번호는 한 번만)
+//  phone2: 추가 연락처. 여러 개면 쉼표로 구분해 저장됨 (supabase/settle_contact_extra.sql)
+export function contactPhoneMap(contacts) {
+  const map = new Map();
+  for (const c of contacts || []) {
+    const list = [c.phone, ...String(c.phone2 ?? '').split(/[,;/\n]+/)].map(normPhone).filter(Boolean);
+    map.set(normName(c.company), [...new Set(list)]);
+  }
+  return map;
+}
+
+// 한 업체에 여러 번호로 보낸 결과를 한 줄로: 한 번호라도 접수되면 '발송됨'으로 기록, 실패한 번호는 메시지에 적음
+export function mergeSendResults(phones, rs) {
+  const ok = rs.filter(r => r.status === 'sent');
+  const bad = rs.map((r, i) => ({ r, p: phones[i] })).filter(x => x.r.status !== 'sent');
+  const to = phones.map(maskPhone).join(', ');
+  if (!bad.length) return { ...rs[0], to, message: rs.length > 1 ? `접수됨 (${rs.length}개 번호)` : rs[0].message };
+  const why = bad.map(x => `${maskPhone(x.p)} 실패: ${x.r.message}`).join(' / ');
+  if (ok.length) return { ...ok[0], to, message: `일부 접수됨 (${ok.length}/${rs.length}) · ${why}` };
+  return { status: 'failed', to, message: why };
 }
 
 function normName(v) { return String(v ?? '').replace(/\s+/g, '').toLowerCase(); }
