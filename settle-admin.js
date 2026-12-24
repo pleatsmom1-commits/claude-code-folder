@@ -163,10 +163,36 @@ async function fetchSettleContacts() {
     renderSettleTable();
 }
 
-function settleContactPhone(company) {
+// 거래처 1곳의 보낼 번호 목록: [대표 연락처, 추가 연락처들…] (정산서·문자는 이 번호 모두에게 감)
+//  phone2(추가 연락처)는 여러 개면 쉼표로 구분해 저장 — worker/alimtalk.js contactPhoneMap 과 같은 규칙
+function settleContactPhones(c) {
+    if (!c) return [];
+    const list = [c.phone, ...String(c.phone2 ?? '').split(/[,;/\n]+/)].map(settlePhone).filter(Boolean);
+    return [...new Set(list)];
+}
+
+function settleExtraPhones(c) {
+    return String(c && c.phone2 || '').split(/[,;/\n]+/).map(settlePhone).filter(Boolean);
+}
+
+function settleContactByName(company) {
     const key = settleNorm(company);
-    const c = settleContacts.find(x => settleNorm(x.company) === key);
-    return c ? c.phone : null;
+    return settleContacts.find(x => settleNorm(x.company) === key);
+}
+
+// 대표 연락처(없으면 추가 연락처 첫 번호). 없으면 null
+function settleContactPhone(company) {
+    return settleContactPhones(settleContactByName(company))[0] || null;
+}
+
+// 정산서·미납 표의 연락처 칸: 번호 + (추가 연락처가 있으면) '외 N개'
+function settlePhoneCell(company) {
+    const phones = settleContactPhones(settleContactByName(company));
+    if (!phones.length) return '<span class="text-rose-500 font-bold">연락처 없음</span>';
+    const more = phones.length > 1
+        ? ` <span class="settle-extra-tag px-1 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold" title="${escapeHtml(phones.slice(1).map(settlePhoneLabel).join(', '))} 에도 함께 보냅니다">+추가 ${phones.length - 1}</span>`
+        : '';
+    return escapeHtml(settlePhoneLabel(phones[0])) + more;
 }
 
 // 확인이 필요한 연락처 줄
@@ -238,9 +264,10 @@ async function useSettleSignupPhone(company) {
 function renderSettleContacts() {
     if (settleUnpaidRows.length) renderSettleUnpaid(); // 연락처가 바뀌면 미납 표의 연락처·체크칸도 다시 그림
     const keyword = settleNorm(document.getElementById('settle-contact-search').value);
-    const withPhone = settleContacts.filter(c => c.phone).length;
+    const withPhone = settleContacts.filter(c => settleContactPhones(c).length).length;
+    const withExtra = settleContacts.filter(c => settleExtraPhones(c).length).length;
     document.getElementById('settle-contact-count').textContent =
-        `총 ${settleContacts.length}곳 · 연락처 있음 ${withPhone} · 없음 ${settleContacts.length - withPhone}`;
+        `총 ${settleContacts.length}곳 · 연락처 있음 ${withPhone} · 없음 ${settleContacts.length - withPhone}${withExtra ? ` · 추가 연락처 ${withExtra}곳` : ''}`;
     const issues = new Map();
     settleContacts.forEach(c => { const i = settleContactIssue(c); if (i) issues.set(c.company, i); });
     const issueBtn = document.getElementById('settle-issue-btn');
@@ -253,28 +280,33 @@ function renderSettleContacts() {
 
     const list = settleContacts.filter(c =>
         (!settleContactIssueOnly || issues.has(c.company)) &&
-        (!keyword || settleNorm(c.company).includes(keyword) || String(c.phone || '').includes(keyword.replace(/\D/g, '') || '@@')));
+        (!keyword || settleNorm(c.company).includes(keyword) || `${c.phone || ''},${c.phone2 || ''}`.includes(keyword.replace(/\D/g, '') || '@@')));
     settleContactShown = list;
     settleUpdateNoticeButton();
     const tbody = document.getElementById('settle-contact-list');
     const all = document.getElementById('settle-contact-check-all');
     if (all) {
-        const can = list.filter(c => c.phone);
+        const can = list.filter(c => settleContactPhones(c).length);
         all.checked = can.length > 0 && can.every(c => settleContactChecked.has(c.company));
     }
     if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="4" class="p-6 text-center text-slate-400">${settleContacts.length ? '검색 결과가 없습니다.' : '등록된 연락처가 없습니다. [연락처 엑셀 올리기]로 등록하세요.'}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">${settleContacts.length ? '검색 결과가 없습니다.' : '등록된 연락처가 없습니다. [연락처 엑셀 올리기]로 등록하세요.'}</td></tr>`;
         return;
     }
     tbody.innerHTML = list.map(c => `
         <tr class="hover:bg-slate-50 ${settleContactChecked.has(c.company) ? 'bg-amber-50/60' : ''}">
-            <td class="p-2.5"><input type="checkbox" data-company="${escapeHtml(c.company)}" ${c.phone ? '' : 'disabled title="연락처가 없어 문자를 보낼 수 없습니다"'}
+            <td class="p-2.5"><input type="checkbox" data-company="${escapeHtml(c.company)}" ${settleContactPhones(c).length ? '' : 'disabled title="연락처가 없어 문자를 보낼 수 없습니다"'}
                 ${settleContactChecked.has(c.company) ? 'checked' : ''} onchange="toggleSettleContactCheck(this.dataset.company, this.checked)" class="w-4 h-4 align-middle cursor-pointer disabled:cursor-not-allowed"></td>
             <td class="p-2.5 font-bold">${escapeHtml(c.company)}${c.memo === '회원가입 자동 등록' ? ' <span class="settle-auto-tag ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold" title="셀러 회원가입을 승인할 때 자동으로 추가된 거래처입니다">회원가입</span>' : ''}${settleIssueHtml(c, issues.get(c.company))}</td>
             <td class="p-2.5 align-top">
                 <input type="text" value="${escapeHtml(settlePhoneLabel(c.phone))}" placeholder="연락처 없음"
                     data-company="${escapeHtml(c.company)}" onchange="saveSettleContactPhone(this)"
                     class="w-36 px-2 py-1 border rounded text-xs ${c.phone ? '' : 'bg-rose-50 border-rose-200'}">
+            </td>
+            <td class="p-2.5 align-top">
+                <input type="text" value="${escapeHtml(settleExtraPhones(c).map(settlePhoneLabel).join(', '))}" placeholder="없음 (여러 개는 쉼표로)"
+                    data-company="${escapeHtml(c.company)}" onchange="saveSettleContactPhone2(this)"
+                    class="settle-phone2 w-56 px-2 py-1 border rounded text-xs ${settleExtraPhones(c).length ? 'bg-sky-50 border-sky-200' : ''}">
             </td>
             <td class="p-2.5 text-center">
                 <button data-company="${escapeHtml(c.company)}" onclick="deleteSettleContact(this.dataset.company)"
@@ -292,12 +324,12 @@ function toggleSettleContactCheck(company, on) {
 
 // 머리줄 체크: 지금 보이는(검색된) 업체 중 연락처 있는 곳 전체 체크/해제
 function toggleSettleContactAll(on) {
-    settleContactShown.filter(c => c.phone).forEach(c => on ? settleContactChecked.add(c.company) : settleContactChecked.delete(c.company));
+    settleContactShown.filter(c => settleContactPhones(c).length).forEach(c => on ? settleContactChecked.add(c.company) : settleContactChecked.delete(c.company));
     renderSettleContacts();
 }
 
 function settleUpdateNoticeButton() {
-    const n = settleContacts.filter(c => c.phone && settleContactChecked.has(c.company)).length;
+    const n = settleContacts.filter(c => settleContactPhones(c).length && settleContactChecked.has(c.company)).length;
     const btn = document.getElementById('settle-notice-btn');
     if (btn) btn.lastChild.textContent = ` 공지 문자 보내기 (${n}곳)`;
 }
@@ -316,6 +348,31 @@ async function saveSettleContactPhone(input) {
     if (error) { alert('저장 실패: ' + dbErrorMessage(error)); return; }
     const c = settleContacts.find(x => x.company === company);
     if (c) c.phone = phone;
+    renderSettleContacts();
+    renderSettleTable();
+}
+
+// 추가 연락처: 여러 개는 쉼표로. 대표 연락처와 같은 번호·중복은 빼고 저장 (빈칸이면 지움)
+async function saveSettleContactPhone2(input) {
+    const company = input.dataset.company;
+    const parts = input.value.split(/[,;/\n]+/).map(v => v.trim()).filter(Boolean);
+    const bad = parts.filter(v => !settlePhone(v));
+    if (bad.length) {
+        alert(`추가 연락처 형식이 올바르지 않습니다: ${bad.join(', ')}\n\n여러 번호는 쉼표(,)로 구분해 주세요. (예: 010-1234-5678, 010-2222-3333)`);
+        input.focus();
+        return;
+    }
+    const c = settleContacts.find(x => x.company === company);
+    const main = c ? c.phone : null;
+    const list = [...new Set(parts.map(settlePhone))].filter(p => p !== main);
+    const phone2 = list.length ? list.join(',') : null;
+    const { error } = await supabaseClient.from('settle_contacts')
+        .update({ phone2, updated_at: new Date().toISOString() }).eq('company', company);
+    if (error) {
+        alert('저장 실패: ' + dbErrorMessage(error) + '\n\n(Supabase에서 supabase/settle_contact_extra.sql 을 실행했는지 확인해주세요)');
+        return;
+    }
+    if (c) c.phone2 = phone2;
     renderSettleContacts();
     renderSettleTable();
 }
@@ -364,13 +421,16 @@ function uploadSettleContacts(event) {
         try {
             const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
             let rows = null;
+            let extraCol = false;   // '추가 연락처' 머리글이 있으면 그 칸도 저장
             for (const name of wb.SheetNames) {
                 const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' });
                 const head = (aoa[0] || []).map(v => settleNorm(v));
                 const ci = head.findIndex(h => h === '상호' || h.startsWith('상호('));
-                const pi = head.findIndex(h => h.includes('연락처') || h.includes('핸드폰') || h.includes('휴대폰') || h.includes('전화'));
+                const pi = head.findIndex(h => !h.startsWith('추가') && (h.includes('연락처') || h.includes('핸드폰') || h.includes('휴대폰') || h.includes('전화')));
+                const ai = head.findIndex(h => h.startsWith('추가') && (h.includes('연락처') || h.includes('번호')));
                 if (ci >= 0 && pi >= 0) {
-                    rows = aoa.slice(1).map(r => ({ company: String(r[ci] || '').trim(), raw: String(r[pi] || '').trim() }))
+                    extraCol = ai >= 0;
+                    rows = aoa.slice(1).map(r => ({ company: String(r[ci] || '').trim(), raw: String(r[pi] || '').trim(), raw2: ai >= 0 ? String(r[ai] || '').trim() : '' }))
                         .filter(r => r.company);
                     break;
                 }
@@ -380,13 +440,22 @@ function uploadSettleContacts(event) {
                 return;
             }
             const map = new Map();
-            for (const r of rows) map.set(r.company, settlePhone(r.raw)); // 같은 상호가 여러 번이면 마지막 값
+            const extraBy = new Map();
+            for (const r of rows) {   // 같은 상호가 여러 번이면 마지막 값
+                map.set(r.company, settlePhone(r.raw));
+                const ex = [...new Set(r.raw2.split(/[,;/\n]+/).map(settlePhone).filter(Boolean))].filter(p => p !== settlePhone(r.raw));
+                if (ex.length) extraBy.set(r.company, ex.join(','));
+            }
             // 파일에 연락처가 비어 있으면, 이미 등록된 연락처는 지우지 않고 그대로 둡니다.
             let kept = 0;
             const payload = [...map].map(([company, phone]) => {
                 const old = settleContacts.find(x => x.company === company);
                 if (!phone && old && old.phone) { phone = old.phone; kept++; }
-                return { company, phone, updated_at: new Date().toISOString() };
+                const row = { company, phone, updated_at: new Date().toISOString() };
+                // 추가 연락처 칸이 있는 파일만: 파일에 적힌 추가 연락처로 저장 (비어 있으면 기존 것 그대로)
+                // (한 번에 올리는 줄들이 같은 칸을 가져야 해서, 추가 연락처가 빈 줄은 기존 값을 그대로 넣음)
+                if (extraCol) row.phone2 = extraBy.has(company) ? extraBy.get(company) : (old ? old.phone2 || null : null);
+                return row;
             });
             const withPhone = payload.filter(p => p.phone).length;
             if (!confirm(`${payload.length}곳을 등록합니다. (연락처 있음 ${withPhone}곳 / 없음 ${payload.length - withPhone}곳)\n\n이미 등록된 상호는 이 파일의 연락처로 바뀝니다.${kept ? `\n(파일에 연락처가 비어 있는 ${kept}곳은 기존 연락처를 그대로 둡니다)` : ''} 계속할까요?`)) return;
@@ -588,7 +657,7 @@ function renderSettleTable() {
             <td class="p-2.5 font-bold">${escapeHtml(r.company)}${settleRoundBadge(r.company)}</td>
             <td class="p-2.5 font-bold ${resultColor}">${escapeHtml(r.result || '')}</td>
             <td class="p-2.5 text-right font-bold">${settleWon(r.total)}</td>
-            <td class="p-2.5">${phone ? escapeHtml(settlePhoneLabel(phone)) : '<span class="text-rose-500 font-bold">연락처 없음</span>'}</td>
+            <td class="p-2.5">${settlePhoneCell(r.company)}</td>
             <td class="p-2.5">${state}</td>
             <td class="p-2.5 whitespace-nowrap">
                 ${r.token ? `
@@ -955,7 +1024,7 @@ function settleDuplicateMessage(date, list) {
 // ---------------------------------------------------------------------
 function settleMessageTargets() {
     if (settleMsgMode === 'unpaid') return settleUnpaidRows.filter(r => (settleUnpaidOne ? r.company === settleUnpaidOne : settleUnpaidChecked.has(r.company)) && settleContactPhone(r.company)).map(r => ({ company: r.company, date: r.lastDate }));
-    if (settleMsgMode === 'notice') return settleContacts.filter(c => c.phone && settleContactChecked.has(c.company)).map(c => ({ company: c.company }));
+    if (settleMsgMode === 'notice') return settleContacts.filter(c => settleContactPhones(c).length && settleContactChecked.has(c.company)).map(c => ({ company: c.company }));
     return settleCurrentList().filter(r => settleChecked.has(r.company));
 }
 
@@ -1501,7 +1570,7 @@ function renderSettleRoundTable(tbody) {
                 <td class="p-2.5 font-bold">${escapeHtml(v.company)}${change}</td>
                 <td class="p-2.5 font-bold ${resultColor}">${escapeHtml(v.result || '')}</td>
                 <td class="p-2.5 text-right font-bold">${settleWon(v.total)}</td>
-                <td class="p-2.5">${phone ? escapeHtml(settlePhoneLabel(phone)) : '<span class="text-rose-500 font-bold">연락처 없음</span>'}</td>
+                <td class="p-2.5">${settlePhoneCell(v.company)}</td>
                 <td class="p-2.5">${settleHistoryState(v, settleVersions).html}</td>
                 <td class="p-2.5 whitespace-nowrap">
                     <button data-id="${v.id}" onclick="previewSettleRoundVersion(Number(this.dataset.id))" class="px-2 py-1 text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 rounded">보기</button>
@@ -1709,7 +1778,7 @@ function renderSettleUnpaid() {
             <td class="p-2.5 whitespace-nowrap">${escapeHtml(r.firstDate)} <span class="text-[10px] text-slate-400">(${escapeHtml(settleSentTime(r.firstSentAt))} 발송)</span></td>
             <td class="p-2.5 font-bold ${r.days >= 7 ? 'text-rose-600' : 'text-orange-600'}">${r.days}일째</td>
             <td class="p-2.5 whitespace-nowrap">${escapeHtml(r.lastDate)}</td>
-            <td class="p-2.5">${phone ? escapeHtml(settlePhoneLabel(phone)) : '<span class="text-rose-500 font-bold">연락처 없음</span>'}</td>
+            <td class="p-2.5">${settlePhoneCell(r.company)}</td>
             <td class="p-2.5 whitespace-nowrap">${r.token ? `<a href="${escapeHtml(settleLink(r.token))}" target="_blank" class="px-2 py-1 text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 rounded">보기</a><button data-company="${escapeHtml(r.company)}" onclick="copySettleUnpaidLink(this.dataset.company)" class="px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 rounded" title="결제 안내문과 정산서 링크를 복사합니다 (카톡 붙여넣기용)">링크 복사</button>` : ''}${phone ? `<button data-company="${escapeHtml(r.company)}" onclick="openSettleMessage('unpaid', this.dataset.company)" class="ml-1 px-2 py-1 text-[11px] font-bold text-white bg-rose-500 hover:bg-rose-600 rounded" title="이 업체 1곳에 결제 독촉 문자를 보냅니다">독촉 문자</button>` : ''}</td>
         </tr>`;
     }).join('');
