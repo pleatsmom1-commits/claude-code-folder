@@ -1066,6 +1066,7 @@
                             <button id="btn-edit-selected" onclick="editSelectedAdminOrder()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow-sm" title="1개 체크: 그 주문 수정 · 2개 이상 체크: 합배송 묶기 / 부분출고로 바꾸기">선택수정</button>
                             <button onclick="markSeparateSelectedOrders()" class="px-3 py-1.5 bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs rounded-lg shadow-sm" title="이 사이트 밖에서 이미 따로 처리·배송한 접수건에 표시합니다 (접수완료로 바뀜)">따로 처리됨</button>
                             <button onclick="setHiddenSelectedOrders(true)" class="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-600 font-bold text-xs rounded-lg shadow-sm" title="테스트 접수건 등을 목록에서 안 보이게 합니다 (지우지 않음)">선택 숨기기</button>
+                            <button onclick="openDupAdminModal('pending')" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-lg shadow-sm flex items-center gap-1" title="같은 업체가 받는분·연락처·상품명이 같은 주문을 또 접수한 것(중복 접수)을 찾아 보여줍니다">🔍 중복 접수 확인<span id="dup-admin-count" class="hidden px-1.5 rounded-full bg-white text-rose-700 text-[10px] font-black"></span></button>
                             <button onclick="trashSelectedOrders()" class="px-3 py-1.5 bg-white border border-rose-300 hover:bg-rose-50 text-rose-600 font-bold text-xs rounded-lg shadow-sm" title="접수건을 아예 지웁니다. 셀러 화면·엑셀·정산에서도 사라지고, [휴지통]에서 90일 안에 복원할 수 있습니다">선택 삭제</button>
                         </div>
                     </div>
@@ -4249,6 +4250,10 @@
                 status: '접수대기'
             };
 
+            // 이미 접수된 같은 주문(받는분·연락처·상품명)이 있으면 먼저 물어봄 (dup-check.js, 2026-12-27)
+            const dupMatch = typeof dupFindExisting === 'function' ? dupFindExisting(newOrder) : null;
+            if (dupMatch && (await dupConfirm([{ label: '', order: newOrder, match: dupMatch }], { single: true })) !== 'all') return;
+
             // 접수시간(created_at)은 PC 시계가 아닌 DB 서버 시간으로 기록됩니다.
             let savedOrder = { ...newOrder, created_at: new Date().toISOString() };
             if (supabaseClient) {
@@ -4456,6 +4461,27 @@
                     if (otherSender.length > 0) {
                         const list = [...new Set(otherSender.map(({ o }) => o.sender_name))].slice(0, 5).join(', ');
                         if (!confirm(`⚠️ 송화인 상호가 내 상호(${myCompany})와 다른 주문이 ${otherSender.length}건 있습니다.\n\n${list}\n\n이대로 접수할까요? (취소를 누르면 업로드를 멈춥니다)`)) {
+                            e.target.value = '';
+                            return;
+                        }
+                    }
+
+                    // 이미 접수된 같은 주문이 있으면 알림창 → [중복 빼고 접수] / [모두 접수] / [취소] (dup-check.js, 2026-12-27)
+                    if (typeof dupAskBatch === 'function') {
+                        const keepIdx = await dupAskBatch(batchOrders, i => `엑셀 ${batchRows[i]}행`);
+                        if (!keepIdx) {
+                            alert('주문 업로드가 취소되었습니다.');
+                            e.target.value = '';
+                            return;
+                        }
+                        if (keepIdx.length < batchOrders.length) {
+                            const keptOrders = keepIdx.map(i => batchOrders[i]);
+                            const keptRows = keepIdx.map(i => batchRows[i]);
+                            batchOrders.length = 0; batchOrders.push(...keptOrders);
+                            batchRows.length = 0; batchRows.push(...keptRows);
+                        }
+                        if (batchOrders.length === 0) {
+                            alert('중복 주문을 빼고 나니 접수할 주문이 없어요. 접수하지 않았습니다.');
                             e.target.value = '';
                             return;
                         }
@@ -5999,6 +6025,7 @@
             const filtered = getAdminFilteredOrders();
             document.getElementById('chk-all-admin').checked = false;
             renderAdminCompanyTabs();
+            if (typeof dupRefreshAdminSet === 'function') dupRefreshAdminSet();   // 중복 접수 표시 (dup-check.js)
 
             // 주문 단위 요약 (전체 기준)
             const summary = { '미출고': 0, '부분출고': 0, '출고완료': 0 };
@@ -6045,7 +6072,7 @@
                 <tr class="hover:bg-slate-100/60 transition ${rowBg} ${newGroup ? 'border-t-2 border-slate-200' : ''}">
                     <td class="p-3 text-center"><input type="checkbox" value="${id}" class="admin-chk-item rounded border-slate-300"></td>
                     <td class="p-3 font-mono font-black text-indigo-700 whitespace-nowrap">
-                        ${escapeHtml(orderNoLabel(o, groups))}${isHidden ? ' <span class="px-1.5 py-0.5 rounded bg-slate-500 text-white text-[10px] font-bold align-middle">숨김</span>' : ''}${(groups[o.order_no] || {}).total > 1 ? ' <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold align-middle" title="같은 주문 번호로 묶여 한 번에 출고되는 상품">합배송</span>' : ''}${o.stock_check_skipped ? ' <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold align-middle" title="셀러가 [재고 확인 없이 바로 접수]로 올린 엑셀 주문. (킵)·(합)은 셀러가 적은 그대로">재고확인 생략</span>' : ''}
+                        ${escapeHtml(orderNoLabel(o, groups))}${isHidden ? ' <span class="px-1.5 py-0.5 rounded bg-slate-500 text-white text-[10px] font-bold align-middle">숨김</span>' : ''}${(groups[o.order_no] || {}).total > 1 ? ' <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold align-middle" title="같은 주문 번호로 묶여 한 번에 출고되는 상품">합배송</span>' : ''}${o.stock_check_skipped ? ' <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold align-middle" title="셀러가 [재고 확인 없이 바로 접수]로 올린 엑셀 주문. (킵)·(합)은 셀러가 적은 그대로">재고확인 생략</span>' : ''}${typeof dupAdminBadgeHtml === 'function' ? dupAdminBadgeHtml(o) : ''}
                         ${o.seller_order_no != null ? `<span class="block text-[10px] font-normal text-slate-400" title="셀러 화면에 보이는 번호">셀러 #${escapeHtml(sellerNoLabel(o, groups))}</span>` : ''}
                         ${orderTypeBadgeHtml(o)}${isAdminAddedOrder(o) ? ' <span class="inline-block mt-1 px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-orange-700 text-[10px] font-bold whitespace-nowrap" title="관리자가 주문 추가 접수로 대신 등록한 주문">관리자 추가</span>' : ''}
                     </td>
@@ -8235,6 +8262,7 @@
     <script src="color-words.js"></script>
     <script src="order-ai.js"></script>
     <script src="hap-keep.js"></script>
+    <script src="dup-check.js"></script>
     <script src="company-unify.js"></script>
     <script src="keep-match.js"></script>
     <script>hkSingleInit();</script>

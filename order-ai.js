@@ -755,6 +755,19 @@ async function aiSubmit() {
     if (!live.length) return;
     const keep = readKeepRequest();
     if (!keep) return;
+    // 이미 접수된 같은 주문(받는분·연락처·상품명)이 있으면 알림창 → 중복 빼고 접수 (dup-check.js, 2026-12-27)
+    if (aiOrder.mode !== 'buy' && typeof dupAskBatch === 'function') {
+        const asOrder = o => ({ recipient: o.recipient, phone: o.phone, product: aiProductText(o), order_type: 'fulfillment' });
+        const keepIdx = await dupAskBatch(live.map(asOrder), i => `${aiOrder.rows.indexOf(live[i]) + 1}번째 주문`);
+        if (!keepIdx) return;
+        if (keepIdx.length < live.length) {
+            const keepSet = new Set(keepIdx);
+            live.forEach((o, i) => { if (!keepSet.has(i)) o.removed = true; });
+            if (typeof aiRender === 'function') aiRender();
+            if (!keepSet.size) { alert('중복 주문을 빼고 나니 접수할 주문이 없어요.'); return; }
+            return aiSubmit();   // 뺀 주문을 반영해서 다시 확인
+        }
+    }
     const dups = live.filter(o => o.dup).length;
     const combined = live.filter(o => o.combined).length;
     const keepN = live.filter(o => o.hkKeep).length;
