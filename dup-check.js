@@ -1,10 +1,12 @@
 // =====================================================================
 // 중복 접수 확인 (대표님 요청 2026-12-27)
 //  같은 주문 = 같은 업체 + 받는분 + 연락처(숫자만) + 상품명((합)·(킵)·띄어쓰기 빼고)
-//  고객풀필먼트 주문만, 14일 안에 다시 들어온 것만 중복으로 봅니다.
+//  고객풀필먼트 주문만. 관리자 창·셀러 알림창 모두 **접수대기 주문끼리만**, 날짜 상관없이 비교합니다.
+//  (접수완료는 관리자가 이미 처리한 것이라 제외 — 대표님 2026-12-27)
 //  - [재접수] 표시 주문(미출고 주문 다시 접수)은 일부러 다시 넣은 것이라 중복으로 보지 않습니다.
 //  - 같은 주문번호(합배송 묶음) 안의 같은 상품은 한 주문이라 중복이 아닙니다.
 //  관리자: 주문관리 [🔍 중복 접수 확인] 창 + 목록 NO 옆 '중복?' 표시
+//   → 접수대기 주문끼리만 비교 (접수완료는 관리자가 이미 처리한 것이라 제외, 대표님 2026-12-27)
 //  셀러: 단건·엑셀·쇼핑몰 주문서 접수 때 이미 접수된 같은 주문이 있으면 알림창 → [중복 빼고 접수]
 // =====================================================================
 const DUP_DAYS = 14;
@@ -25,7 +27,7 @@ const dupCheckable = o => o && (o.order_type || 'fulfillment') === 'fulfillment'
 // 관리자: 같은 주문 묶음 찾기
 //  묶음 = 같은 key 주문을 접수시간 순으로 놓고, 앞 주문과 14일 넘게 벌어지면 새 묶음
 // ---------------------------------------------------------------------
-function dupFindClusters(list) {
+function dupFindClusters(list, gapMs = DUP_MS) {
     const byKey = new Map();
     list.forEach(o => {
         if (!dupCheckable(o)) return;
@@ -45,7 +47,7 @@ function dupFindClusters(list) {
             if (cur.length > 1 && nos.size > 1) clusters.push(cur);
         };
         for (let i = 1; i < rows.length; i++) {
-            if (dupTime(rows[i]) - dupTime(rows[i - 1]) > DUP_MS) { flush(); cur = []; }
+            if (dupTime(rows[i]) - dupTime(rows[i - 1]) > gapMs) { flush(); cur = []; }
             cur.push(rows[i]);
         }
         flush();
@@ -59,19 +61,17 @@ function dupFindClusters(list) {
 let dupAdminIdSet = new Set();
 function dupRefreshAdminSet() {
     dupAdminIdSet = new Set();
-    const clusters = dupFindClusters(ordersMaster);
+    const clusters = dupAdminClusters();
     clusters.forEach(c => c.forEach(o => dupAdminIdSet.add(o.id)));
-    const pend = clusters.filter(c => c.some(o => o.status === '접수대기')).length;
+    const pend = clusters.length;
     const n = document.getElementById('dup-admin-count');
     if (n) { n.textContent = pend ? String(pend) : ''; n.classList.toggle('hidden', !pend); }
 }
 function dupAdminBadgeHtml(o) {
     if (!dupAdminIdSet.has(o.id)) return '';
-    return ` <button type="button" data-id="${escapeHtml(o.id)}" onclick="openDupAdminModal('all', this.dataset.id)" class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold align-middle hover:bg-rose-200" title="같은 업체·받는분·연락처·상품명 주문이 ${DUP_DAYS}일 안에 또 있어요. 눌러서 같이 보기">중복?</button>`;
+    return ` <button type="button" data-id="${escapeHtml(o.id)}" onclick="openDupAdminModal(this.dataset.id)" class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold align-middle hover:bg-rose-200" title="접수대기 주문 중 같은 업체·받는분·연락처·상품명 주문이 또 있어요. 눌러서 같이 보기">중복?</button>`;
 }
 
-let dupAdminScope = 'pending';
-let dupAdminDays = 14;
 let dupAdminFocus = null;
 function ensureDupAdminModal() {
     if (document.getElementById('dup-admin-modal')) return;
@@ -82,18 +82,13 @@ function ensureDupAdminModal() {
             <div class="p-5 border-b border-slate-100 flex justify-between items-start gap-3">
                 <div>
                     <h3 class="text-lg font-black text-slate-900">🔍 중복 접수 확인</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">같은 업체가 <b>받는분·연락처·상품명이 모두 같은 주문</b>을 ${DUP_DAYS}일 안에 또 접수한 것을 묶어서 보여드려요. (고객풀필먼트만 · [재접수]·합배송 묶음·숨긴 주문은 제외)<br>
-                        <b class="text-rose-600">빼야 할 주문</b>은 미리 체크해 두었어요(먼저 접수완료된 주문, 없으면 제일 먼저 들어온 주문만 남김). 확인 후 [체크한 주문 삭제]를 누르면 휴지통으로 가요.</p>
+                    <p class="text-xs text-slate-500 mt-1 leading-relaxed"><b class="text-amber-700">접수대기 주문</b> 중에서 같은 업체가 <b>받는분·연락처·상품명이 모두 같은 주문</b>을 또 접수한 것을 묶어서 보여드려요. (날짜 상관없이 · 접수완료 주문은 이미 처리한 것이라 제외 · 고객풀필먼트만 · [재접수]·합배송 묶음·숨긴 주문 제외)<br>
+                        <b class="text-rose-600">빼야 할 주문</b>은 미리 체크해 두었어요(제일 먼저 들어온 주문만 남김). 확인 후 [체크한 주문 삭제]를 누르면 휴지통으로 가요.</p>
                 </div>
                 <button type="button" onclick="closeDupAdminModal()" class="shrink-0 text-slate-400 hover:text-slate-600 text-xl font-bold leading-none">✕</button>
             </div>
             <div class="px-5 pt-3 flex flex-wrap items-center gap-2 text-xs">
-                <button type="button" id="dup-scope-pending" onclick="setDupAdminScope('pending')" class="dup-scope px-3 py-1.5 rounded-lg font-bold border">접수대기 주문 중 중복 (날짜 상관없이)</button>
-                <button type="button" id="dup-scope-all" onclick="setDupAdminScope('all')" class="dup-scope px-3 py-1.5 rounded-lg font-bold border">전체 주문 중 중복</button>
-                <select id="dup-admin-days" onchange="dupAdminDays = Number(this.value); renderDupAdminModal()" class="px-2 py-1.5 border rounded-lg text-xs font-bold">
-                    <option value="3">최근 3일</option><option value="7">최근 7일</option><option value="14" selected>최근 14일</option><option value="30">최근 30일</option><option value="0">전체 기간</option>
-                </select>
-                <span id="dup-admin-summary" class="ml-auto font-bold text-rose-700"></span>
+                <span id="dup-admin-summary" class="font-bold text-rose-700"></span>
             </div>
             <div class="p-5 pt-2 overflow-y-auto flex-1">
                 <table class="w-full text-left text-xs">
@@ -112,9 +107,8 @@ function ensureDupAdminModal() {
     </div>`;
     document.body.appendChild(wrap.firstElementChild);
 }
-function openDupAdminModal(scope, focusId) {
+function openDupAdminModal(focusId) {
     ensureDupAdminModal();
-    dupAdminScope = scope || 'pending';
     dupAdminFocus = focusId || null;
     renderDupAdminModal();
     const m = document.getElementById('dup-admin-modal');
@@ -125,22 +119,11 @@ function closeDupAdminModal() {
     const m = document.getElementById('dup-admin-modal');
     if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
 }
-function setDupAdminScope(s) { dupAdminScope = s; dupAdminFocus = null; renderDupAdminModal(); }
+// 접수대기 주문끼리만 (날짜 상관없이 → 묶음 간격 제한 없음)
 function dupAdminClusters() {
-    let list = dupFindClusters(ordersMaster);
-    if (dupAdminScope === 'pending') return list.filter(c => c.some(o => o.status === '접수대기'));
-    if (dupAdminDays > 0) {
-        const since = Date.now() - dupAdminDays * 86400000;
-        list = list.filter(c => c.some(o => dupTime(o) >= since));
-    }
-    return list;
+    return dupFindClusters(ordersMaster.filter(o => o.status === '접수대기'), Infinity);
 }
 function renderDupAdminModal() {
-    document.querySelectorAll('.dup-scope').forEach(b => {
-        const on = b.id === 'dup-scope-' + dupAdminScope;
-        b.className = 'dup-scope px-3 py-1.5 rounded-lg font-bold border ' + (on ? 'bg-rose-600 border-rose-600 text-white' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50');
-    });
-    document.getElementById('dup-admin-days').classList.toggle('hidden', dupAdminScope !== 'all');
     const clusters = dupAdminClusters();
     const groups = getOrderGroups();
     const tbody = document.getElementById('dup-admin-list');
@@ -148,7 +131,7 @@ function renderDupAdminModal() {
     document.getElementById('dup-admin-summary').textContent = clusters.length
         ? `같은 주문 ${clusters.length}묶음 · 중복으로 보이는 주문 ${extra}건` : '';
     if (!clusters.length) {
-        tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-emerald-700 font-bold">✅ ${dupAdminScope === 'pending' ? '접수대기 주문 중' : '이 기간 주문 중'} 중복으로 보이는 주문이 없어요.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-emerald-700 font-bold">✅ 접수대기 주문 중 중복으로 보이는 주문이 없어요.</td></tr>`;
     } else {
         tbody.innerHTML = clusters.map(c => {
             const f = c[0];
@@ -210,19 +193,16 @@ async function trashDupAdminChecked() {
 }
 
 // ---------------------------------------------------------------------
-// 셀러: 접수 전에 이미 접수된 같은 주문 찾기
-//  내 주문(접수대기·접수완료) 중 최근 14일 안에 받는분·연락처·상품명이 같은 것
+// 셀러: 접수 전에 아직 접수대기 중인 같은 주문 찾기
+//  내 접수대기 주문 중 받는분·연락처·상품명이 같은 것 (날짜 상관없이)
 // ---------------------------------------------------------------------
 function dupFindExisting(newOrder) {
     if (!dupCheckable({ ...newOrder, bamnat_memo: '' })) return null;
-    const since = Date.now() - DUP_MS;
     const k = dupKey(newOrder, 'me');
-    const hits = ordersMaster.filter(x => x.seller_id === currentUserId
-        && (x.status === '접수대기' || x.status === '접수완료')
-        && dupCheckable(x) && dupTime(x) >= since && dupKey(x, 'me') === k);
+    const hits = ordersMaster.filter(x => x.seller_id === currentUserId && x.status === '접수대기'
+        && dupCheckable(x) && dupKey(x, 'me') === k);
     if (!hits.length) return null;
-    // 접수완료된 것 먼저, 그다음 최근 것
-    hits.sort((a, b) => (b.status === '접수완료') - (a.status === '접수완료') || dupTime(b) - dupTime(a));
+    hits.sort((a, b) => dupTime(b) - dupTime(a));   // 제일 최근 것
     return hits[0];
 }
 
@@ -234,7 +214,6 @@ function dupConfirm(items, opts = {}) {
         const total = opts.total || items.length;
         const left = total - items.length;
         const groups = getOrderGroups();
-        const doneN = items.filter(i => i.match.status === '접수완료').length;
         const rows = items.map(i => {
             const m = i.match;
             const when = formatKstDateTime(m.created_at);
@@ -251,16 +230,16 @@ function dupConfirm(items, opts = {}) {
         <div id="dup-seller-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[60]">
             <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col border-2 border-rose-200">
                 <div class="p-5 border-b border-slate-100">
-                    <h3 class="text-lg font-black text-rose-700">⚠️ 이미 접수된 같은 주문이 ${single ? '있어요' : items.length + '건 있어요'}</h3>
-                    <p class="text-xs text-slate-600 mt-1 leading-relaxed"><b>받는분·연락처·상품명이 모두 같은 주문</b>이 최근 ${DUP_DAYS}일 안에 이미 접수되어 있어요${doneN ? ` <b class="text-rose-600">(이 중 접수완료 ${doneN}건)</b>` : ''}.<br>
+                    <h3 class="text-lg font-black text-rose-700">⚠️ 접수대기 중인 같은 주문이 ${single ? '있어요' : items.length + '건 있어요'}</h3>
+                    <p class="text-xs text-slate-600 mt-1 leading-relaxed"><b>받는분·연락처·상품명이 모두 같은 주문</b>이 이미 <b class="text-amber-700">접수대기</b> 중이에요.<br>
                         같은 주문을 또 접수하면 <b class="text-rose-600">두 번 출고</b>될 수 있어요. ${single ? '' : '중복은 빼고 접수하는 것을 권해 드려요.'}</p>
                 </div>
                 <div class="p-5 pt-3 overflow-y-auto flex-1">
                     <table class="w-full text-left text-xs">
-                        <thead class="bg-slate-100 text-slate-600 font-bold"><tr>${single ? '' : '<th class="p-2 whitespace-nowrap">이번 접수</th>'}<th class="p-2 whitespace-nowrap">받는분</th><th class="p-2">상품명</th><th class="p-2 whitespace-nowrap">이미 접수된 주문</th></tr></thead>
+                        <thead class="bg-slate-100 text-slate-600 font-bold"><tr>${single ? '' : '<th class="p-2 whitespace-nowrap">이번 접수</th>'}<th class="p-2 whitespace-nowrap">받는분</th><th class="p-2">상품명</th><th class="p-2 whitespace-nowrap">접수대기 중인 주문</th></tr></thead>
                         <tbody>${rows}</tbody>
                     </table>
-                    <p class="mt-3 text-[11px] text-slate-500 leading-relaxed">· 같은 손님이 같은 상품을 정말 한 번 더 주문한 경우에만 [${single ? '그래도 접수' : '중복 포함 모두 접수'}]를 눌러 주세요.<br>· 접수완료됐는데 출고가 안 된 주문을 다시 보내려면 주문목록의 <b>[미출고 주문 다시 접수]</b>를 써 주세요.</p>
+                    <p class="mt-3 text-[11px] text-slate-500 leading-relaxed">· 같은 손님이 같은 상품을 정말 한 번 더 주문한 경우에만 [${single ? '그래도 접수' : '중복 포함 모두 접수'}]를 눌러 주세요.</p>
                 </div>
                 <div class="p-5 border-t border-slate-100 flex flex-wrap gap-2">
                     <button type="button" data-a="cancel" class="dup-sel-btn flex-1 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm">${single ? '접수 안 함' : '취소'}</button>

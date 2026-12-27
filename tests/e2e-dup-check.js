@@ -28,7 +28,8 @@ G.tables.orders = [
   O(9, { recipient: '오래전', phone: '010-1000-2000', product: '코트 / 블랙 / 1개', created_at: at(3) }),   // 40일 전 → 중복 아님
   O(10, { recipient: '재접수손님', phone: '010-3000-4000', product: '니트 / 1개', status: '접수완료', created_at: at(30) }),
   O(11, { recipient: '재접수손님', phone: '010-3000-4000', product: '니트 / 1개', bamnat_memo: '[재접수] ', created_at: at(2) }),   // [재접수] → 중복 아님
-  O(12, { recipient: '황민경', phone: '010-5849-0695', product: '크림 드 프린세스 쥬얼 퍼 플레어 코트 / 아이보리 / FREE / 1개', created_at: at(2) }),   // 접수완료 주문과 중복
+  O(13, { recipient: '이십일전', phone: '010-5000-6000', product: '가디건 / 1개', created_at: at(24 * 20) }),
+  O(14, { recipient: '이십일전', phone: '010-5000-6000', product: '가디건 / 1개', created_at: at(1) }),   // 접수대기끼리, 20일 차이도 잡힘
 ];
 G.tables.address_book = []; G.tables.pickup_requests = [];
 
@@ -81,13 +82,13 @@ async function login(page, email, pw) {
   const modal = page.locator('#dup-seller-modal');
   ok(await modal.count() === 1, '엑셀: 중복 알림창 뜸');
   const txt = await modal.innerText().catch(() => '');
-  ok(txt.includes('이미 접수된 같은 주문이 2건') && txt.includes('엑셀 3행') && txt.includes('엑셀 4행') && !txt.includes('하채연'), '엑셀: 3·4행(황민경·강선애)만 중복으로 표시', txt.slice(0, 300));
-  ok(txt.includes('중복 2건 빼고 접수 (1건)') && txt.includes('중복 포함 모두 접수 (3건)'), '엑셀: 버튼 문구');
+  ok(txt.includes('접수대기 중인 같은 주문이 1건') && txt.includes('엑셀 4행') && !txt.includes('엑셀 3행') && !txt.includes('하채연'), '엑셀: 4행(강선애, 접수대기)만 중복 · 3행(황민경, 접수완료와 겹침)은 안 알림', txt.slice(0, 300));
+  ok(txt.includes('중복 1건 빼고 접수 (2건)') && txt.includes('중복 포함 모두 접수 (3건)'), '엑셀: 버튼 문구');
   await modal.locator('div.rounded-2xl').screenshot({ path: path.join(OUT, PRE + '_1_셀러_엑셀_중복알림.png') });
   await page.click('#dup-seller-modal [data-a="skip"]');
   await page.waitForTimeout(1200);
   let added = G.tables.orders.slice(before);
-  ok(added.length === 1 && added[0].recipient === '하채연', '엑셀: 중복 빼고 1건만 저장', added.map(o => o.recipient).join(','));
+  ok(added.length === 2 && added.map(o => o.recipient).join(',') === '황민경,하채연', '엑셀: 중복 빼고 2건 저장', added.map(o => o.recipient).join(','));
   await page.evaluate(() => { if (typeof closeLeftoverModal === 'function') closeLeftoverModal(); }); await page.waitForTimeout(300);
 
   // 다시 올리고 [취소] → 아무것도 저장 안 됨
@@ -127,24 +128,21 @@ async function login(page, email, pw) {
   await p2.evaluate(() => { const s = document.getElementById('admin-status-filter'); s.value = 'ALL'; s.dispatchEvent(new Event('change')); if (typeof setAdminPreset === 'function') setAdminPreset('all'); });
   await p2.waitForTimeout(500);
   const cnt = await p2.locator('#dup-admin-count').innerText().catch(() => '');
-  ok(cnt === '3', '관리자: 버튼 숫자 = 접수대기 포함 중복 3묶음', cnt);
+  ok(cnt === '2', '관리자: 버튼 숫자 = 접수대기끼리 중복 2묶음', cnt);
   const badges = await p2.locator('#admin-order-list button:has-text("중복?")').count();
-  ok(badges === 6, '관리자 목록: 중복? 표시 6줄', badges);
+  ok(badges === 4, '관리자 목록: 중복? 표시 4줄', badges);
   await p2.locator('#admin-order-list').locator('xpath=ancestor::table[1]').screenshot({ path: path.join(OUT, PRE + '_3_관리자목록_중복표시.png') });
   const tb = p2.locator('button:has-text("중복 접수 확인")').first();
   await tb.locator('xpath=ancestor::div[1]').screenshot({ path: path.join(OUT, PRE + '_4_관리자_버튼.png') });
 
   await tb.click(); await p2.waitForTimeout(500);
   const mtxt = await p2.locator('#dup-admin-modal').innerText();
-  ok(mtxt.includes('같은 주문 3묶음') && !mtxt.includes('오래전') && !mtxt.includes('재접수손님'), '관리자 창(접수대기): 3묶음, 40일 전·[재접수] 제외', mtxt.slice(0, 200));
+  ok(mtxt.includes('같은 주문 2묶음') && mtxt.includes('이십일전') && !mtxt.includes('황민경') && !mtxt.includes('김여진') && !mtxt.includes('재접수손님'), '관리자 창: 접수대기끼리 2묶음(20일 차이 포함), 접수완료와 겹친 것·[재접수] 제외', mtxt.slice(0, 300));
   const checked = await p2.$$eval('.dup-admin-chk:checked', a => a.map(x => x.value).sort());
-  ok(JSON.stringify(checked) === JSON.stringify(['ORD-D12', 'ORD-D4', 'ORD-D7']), '관리자 창: 나중 접수대기만 미리 체크', checked.join(','));
+  ok(checked.length === 2 && checked.includes('ORD-D14') && checked.includes('ORD-D4') && !checked.includes('ORD-D12'), '관리자 창: 나중 접수대기만 미리 체크', checked.join(','));
   await p2.locator('#dup-admin-modal div.rounded-2xl').first().screenshot({ path: path.join(OUT, PRE + '_5_관리자_중복확인창.png') });
-  await p2.click('#dup-scope-all'); await p2.waitForTimeout(300);
-  ok((await p2.locator('#dup-admin-modal').innerText()).includes('같은 주문 3묶음'), '관리자 창(전체 14일): 3묶음');
-  await p2.click('#dup-scope-pending'); await p2.waitForTimeout(300);
   await p2.click('#btn-dup-trash'); await p2.waitForTimeout(800);
-  ok(JSON.stringify(trashed.sort()) === JSON.stringify(['ORD-D12', 'ORD-D4', 'ORD-D7']), '관리자: 체크한 3건 휴지통으로', trashed.join(','));
+  ok(trashed.length === 2 && trashed.includes('ORD-D14') && trashed.includes('ORD-D4'), '관리자: 체크한 2건 휴지통으로', trashed.join(','));
   ok((await p2.locator('#dup-admin-modal').innerText()).includes('중복으로 보이는 주문이 없어요'), '관리자: 삭제 후 중복 없음');
   await p2.locator('#dup-admin-modal div.rounded-2xl').first().screenshot({ path: path.join(OUT, PRE + '_6_관리자_삭제후.png') });
 
