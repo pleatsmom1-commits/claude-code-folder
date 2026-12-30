@@ -153,6 +153,9 @@
                 <select id="i-where" class="w-full px-3 py-2 border rounded-lg"><option value="b">미상품화 (라벨 전)</option><option value="a">상품화 (라벨 완료)</option><option value="defect">불량</option></select></label>
             <label class="space-y-1"><span class="font-bold text-slate-600">위치</span><input id="i-location" class="w-full px-3 py-2 border rounded-lg"></label>
             <label class="space-y-1"><span class="font-bold text-slate-600">메모(이유)</span><input id="i-reason" placeholder="예: 반품 입고" class="w-full px-3 py-2 border rounded-lg"></label>
+            <label class="space-y-1 col-span-2 sm:col-span-4"><span class="font-bold text-slate-600">메모 <span class="text-amber-600">(셀러도 봄)</span></span>
+                <textarea id="i-note" rows="2" maxlength="500" placeholder="재고표 오른쪽 '메모 (셀러도 봄)' 칸과 같은 메모입니다. 셀러에게 보여줄 내용만 적어주세요." class="w-full px-3 py-2 border rounded-lg resize-y bg-amber-50 border-amber-300"></textarea>
+                <span class="block text-[11px] text-slate-400">'메모(이유)'는 우리 관리자만 보는 기록, 이 칸은 셀러도 보는 메모입니다. 비워두면 셀러 메모는 지워집니다.</span></label>
         </div>
         <div class="flex justify-end gap-2">
             <button type="button" onclick="closeModal('intake-modal')" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold">취소</button>
@@ -618,6 +621,7 @@
         document.getElementById('i-where').value = 'b';
         document.getElementById('i-location').value = '';
         document.getElementById('i-reason').value = '';
+        document.getElementById('i-note').value = '';
         suggest();
         showModal('intake-modal');
     }
@@ -665,6 +669,7 @@
         document.getElementById('i-size').value = p.size;
         document.getElementById('i-name').value = (p.mall_names[0] || {}).name || '';
         document.getElementById('i-location').value = qtyOf(id).location;
+        document.getElementById('i-note').value = qtyOf(id).note;   // 이미 있는 셀러 메모를 그대로 보여줌 (말없이 지워지지 않게)
         document.getElementById('i-suggest').classList.add('hidden');
         renderPicked();
     }
@@ -708,6 +713,12 @@
                 p_location: document.getElementById('i-location').value.trim() || null, p_memo: null,
             });
             if (error) throw error;
+            // 셀러도 보는 메모: 재고표 '메모 (셀러도 봄)' 칸과 같은 곳(inventory.seller_note)에 저장. 바뀐 때만.
+            const note = document.getElementById('i-note').value.trim();
+            if (note !== (qtyOf(product.id).note || '').trim() && (note || picked)) {   // 목록에서 고르지 않았으면 빈칸으로 기존 메모를 지우지 않음
+                const { error: noteError } = await client.rpc('inventory_set_note', { p_product_id: product.id, p_note: note });
+                if (noteError) alert('입고는 저장했지만 셀러 메모(셀러도 봄)는 저장하지 못했습니다. 재고표 메모 칸에 다시 적어주세요.\n\n' + errorMessage(noteError));
+            }
             closeModal('intake-modal');
             await loadAll();
         } catch (error) {
